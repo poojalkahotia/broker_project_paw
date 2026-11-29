@@ -11,17 +11,19 @@
         {# Header: party select + Statement button #}
         <form method="post" class="d-flex align-items-center">
           {% csrf_token %}
-          <select name="party" id="party-select" class="form-select form-select-sm me-2" aria-label="Select party" required>
-            <option value="">-- Select Party --</option>
-            {% for p in parties %}
-              <option value="{{ p.pk }}" {% if selected and selected.pk == p.pk %}selected{% endif %}>
-                {{ p.partyname }}
-              </option>
-            {% endfor %}
-          </select>
+          <div style="min-width: 250px;">
+            <select name="party" id="party-select" class="form-select form-select-sm me-2" aria-label="Select party" required>
+              <option value="">-- Select Party --</option>
+              {% for p in parties %}
+                <option value="{{ p.pk }}" {% if selected and selected.pk == p.pk %}selected{% endif %}>
+                  {{ p.partyname }}
+                </option>
+              {% endfor %}
+            </select>
+          </div>
 
           <!-- Statement button -->
-          <button type="submit" name="action" value="statement" class="btn btn-sm btn-stmt">Statement</button>
+          <button type="submit" name="action" value="statement" class="btn btn-sm btn-stmt ms-2">Statement</button>
         </form>
 
         <!-- EXIT BUTTON -->
@@ -32,6 +34,17 @@
 
       </div>
     </div>
+
+    {% if selected and entries %}
+    <!-- Quick Search Filter Bar inside Party Statement -->
+    <div class="px-3 py-2 bg-light border-bottom d-flex justify-content-between align-items-center">
+      <div class="input-group input-group-sm" style="max-width: 320px;">
+        <span class="input-group-text bg-white"><i class="bi bi-search"></i></span>
+        <input type="text" id="partyStmtQuickSearch" class="form-control" placeholder="Filter statement entries...">
+      </div>
+      <span class="small text-muted" id="partyStmtCount">Showing {{ entries|length }} transactions</span>
+    </div>
+    {% endif %}
 
     <div class="card-body p-0">
       <div class="table-responsive">
@@ -94,7 +107,9 @@
                 <tr>
                   <td class="align-middle text-center">
                     {% if e.entry_no and e.entry_no != 'OPEN' %}
-                      {% if e.type == 'sale' %}
+                      {% if e.type == 'multi_delivery' %}
+                        <a href="{% url 'multi_delivery_edit' e.raw_entry_no %}" class="fw-semibold text-decoration-none text-info" title="Edit Multi-Delivery Sauda">{{ e.entry_no }}</a>
+                      {% elif e.type == 'sale' %}
                         <a href="{% url 'sale_form_update' e.entry_no %}?next={{ party_stmt|urlencode }}%3Fparty%3D{{ selected.pk }}%26sort%3D{{ sort_by }}%26dir%3D{{ direction }}" class="fw-semibold text-decoration-none text-primary" title="Edit Sale Entry">{{ e.entry_no }}</a>
                       {% elif e.type == 'purchase' %}
                         <a href="{% url 'purchase_form_update' e.entry_no %}?next={{ party_stmt|urlencode }}%3Fparty%3D{{ selected.pk }}%26sort%3D{{ sort_by }}%26dir%3D{{ direction }}" class="fw-semibold text-decoration-none text-success" title="Edit Purchase Entry">{{ e.entry_no }}</a>
@@ -231,6 +246,27 @@ document.addEventListener('DOMContentLoaded', function(){
       }
     });
   });
+
+  // Table filter search
+  const searchInput = document.getElementById('partyStmtQuickSearch');
+  if (searchInput) {
+    searchInput.addEventListener('input', function() {
+      const q = this.value.toLowerCase().trim();
+      const rows = document.querySelectorAll('.party-stmt-table tbody tr');
+      let count = 0;
+      rows.forEach(r => {
+        const text = r.textContent.toLowerCase();
+        if (!q || text.includes(q)) {
+          r.style.display = '';
+          count++;
+        } else {
+          r.style.display = 'none';
+        }
+      });
+      const countEl = document.getElementById('partyStmtCount');
+      if (countEl) countEl.textContent = `Showing ${count} transactions`;
+    });
+  }
 });
 </script>
 {% endblock %}

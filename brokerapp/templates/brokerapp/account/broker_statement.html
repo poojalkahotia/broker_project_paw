@@ -11,17 +11,19 @@
         {# Header: only broker select + Statement button #}
         <form method="post" class="d-flex align-items-center">
           {% csrf_token %}
-          <select name="broker" id="broker-select" class="form-select form-select-sm me-2" aria-label="Select broker" required>
-            <option value="">-- Select Broker --</option>
-            {% for b in brokers %}
-              <option value="{{ b.pk }}" {% if selected and selected.pk == b.pk %}selected{% endif %}>
-                {{ b.brokername }}
-              </option>
-            {% endfor %}
-          </select>
+          <div style="min-width: 250px;">
+            <select name="broker" id="broker-select" class="form-select form-select-sm me-2" aria-label="Select broker" required>
+              <option value="">-- Select Broker --</option>
+              {% for b in brokers %}
+                <option value="{{ b.pk }}" {% if selected and selected.pk == b.pk %}selected{% endif %}>
+                  {{ b.brokername }}
+                </option>
+              {% endfor %}
+            </select>
+          </div>
 
           <!-- Statement button -->
-          <button type="submit" name="action" value="statement" class="btn btn-sm btn-stmt">Statement</button>
+          <button type="submit" name="action" value="statement" class="btn btn-sm btn-stmt ms-2">Statement</button>
         </form>
 
          <!-- EXIT BUTTON -->
@@ -32,6 +34,17 @@
 
       </div>
     </div>
+
+    {% if selected and entries %}
+    <!-- Quick Search Filter Bar inside Broker Statement -->
+    <div class="px-3 py-2 bg-light border-bottom d-flex justify-content-between align-items-center">
+      <div class="input-group input-group-sm" style="max-width: 320px;">
+        <span class="input-group-text bg-white"><i class="bi bi-search"></i></span>
+        <input type="text" id="brokerStmtQuickSearch" class="form-control" placeholder="Filter statement entries...">
+      </div>
+      <span class="small text-muted" id="brokerStmtCount">Showing {{ entries|length }} transactions</span>
+    </div>
+    {% endif %}
 
     <div class="card-body p-0">
       <div class="table-responsive">
@@ -93,7 +106,9 @@
                 <tr>
                   <td class="align-middle text-center">
                     {% if e.entry_no and e.entry_no != 'OPEN' %}
-                      {% if e.type == 'sale' %}
+                      {% if e.type == 'multi_delivery' %}
+                        <a href="{% url 'multi_delivery_edit' e.raw_entry_no %}" class="fw-semibold text-decoration-none text-info" title="Edit Multi-Delivery Sauda">{{ e.entry_no }}</a>
+                      {% elif e.type == 'sale' %}
                         <a href="{% url 'sale_form_update' e.raw_entry_no %}?next={{ broker_stmt|urlencode }}%3Fbroker%3D{{ selected.pk }}%26sort%3D{{ sort_by }}%26dir%3D{{ direction }}" class="fw-semibold text-decoration-none text-primary" title="Edit Sale Entry">{{ e.entry_no }}</a>
                       {% elif e.type == 'purchase' %}
                         <a href="{% url 'purchase_form_update' e.raw_entry_no %}?next={{ broker_stmt|urlencode }}%3Fbroker%3D{{ selected.pk }}%26sort%3D{{ sort_by }}%26dir%3D{{ direction }}" class="fw-semibold text-decoration-none text-success" title="Edit Purchase Entry">{{ e.entry_no }}</a>
@@ -153,11 +168,18 @@
     <!-- Footer: Print / Export Excel / PDF (mirrors All Party Balance placement) -->
     <div class="card-footer bg-white">
       <div class="d-flex gap-2">
-        <!-- Print -->
-        <form method="post" class="m-0">
+        <!-- Print (Executive Ledger Summary) -->
+        <form method="post" class="m-0" target="_blank">
           {% csrf_token %}
           <input type="hidden" name="broker" class="footer-broker" value="{% if selected %}{{ selected.pk }}{% endif %}">
           <button type="submit" name="action" value="print" class="btn btn-outline-secondary">Print</button>
+        </form>
+
+        <!-- Print Detailed (Audit Trail) -->
+        <form method="post" class="m-0" target="_blank">
+          {% csrf_token %}
+          <input type="hidden" name="broker" class="footer-broker" value="{% if selected %}{{ selected.pk }}{% endif %}">
+          <button type="submit" name="action" value="print_detailed" class="btn btn-outline-dark">Print Detailed</button>
         </form>
 
         <!-- Export Excel (outline -> shows green on hover) -->
@@ -173,6 +195,13 @@
           <input type="hidden" name="broker" class="footer-broker" value="{% if selected %}{{ selected.pk }}{% endif %}">
           <button type="submit" name="action" value="pdf" class="btn btn-outline-danger">PDF</button>
         </form>
+
+        <!-- Sauda Summary Link -->
+        {% if selected %}
+        <a href="{% url 'broker_sauda_summary' %}?broker={{ selected.pk }}" class="btn btn-outline-primary ms-auto">
+          <i class="bi bi-file-earmark-spreadsheet me-1"></i>Sauda Summary Statement
+        </a>
+        {% endif %}
       </div>
     </div>
 
@@ -207,6 +236,27 @@ document.addEventListener('DOMContentLoaded', function(){
       }
     });
   });
+
+  // Table filter search
+  const searchInput = document.getElementById('brokerStmtQuickSearch');
+  if (searchInput) {
+    searchInput.addEventListener('input', function() {
+      const q = this.value.toLowerCase().trim();
+      const rows = document.querySelectorAll('.party-stmt-table tbody tr');
+      let count = 0;
+      rows.forEach(r => {
+        const text = r.textContent.toLowerCase();
+        if (!q || text.includes(q)) {
+          r.style.display = '';
+          count++;
+        } else {
+          r.style.display = 'none';
+        }
+      });
+      const countEl = document.getElementById('brokerStmtCount');
+      if (countEl) countEl.textContent = `Showing ${count} transactions`;
+    });
+  }
 });
 </script>
 {% endblock %}

@@ -1,5 +1,5 @@
 from django import forms
-from .models import HeadParty, Broker, HeadItem, SaleMaster, SaleDetails, PurchaseMaster, PurchaseDetails,Firm
+from .models import HeadParty, Broker, HeadItem, SaleMaster, SaleDetails, PurchaseMaster, PurchaseDetails, Firm, AwakBook
 from django.core.exceptions import ValidationError
 from django.contrib.auth.models import User
 from .models import Organization
@@ -137,6 +137,56 @@ class ItemForm(BlankZeroModelForm):
         if qs.exists():
             raise ValidationError("⚠️ This item already exists.")
         return name
+
+class AwakBookForm(forms.ModelForm):
+    class Meta:
+        model = AwakBook
+        fields = ['firm', 'book_no', 'awak_from', 'awak_to']
+        widgets = {
+            'firm': forms.Select(attrs={'class': 'form-select'}),
+            'book_no': forms.TextInput(attrs={'class': 'form-control', 'placeholder': 'e.g. Book 1'}),
+            'awak_from': forms.NumberInput(attrs={'class': 'form-control', 'placeholder': 'Start No'}),
+            'awak_to': forms.NumberInput(attrs={'class': 'form-control', 'placeholder': 'End No'}),
+        }
+
+    def __init__(self, *args, **kwargs):
+        self.current_org = kwargs.pop('current_org', None)
+        super().__init__(*args, **kwargs)
+        if self.current_org:
+            firm_fields = [f.name for f in Firm._meta.get_fields()]
+            if "org" in firm_fields:
+                self.fields['firm'].queryset = Firm.objects.filter(org=self.current_org).order_by('firmname')
+            else:
+                self.fields['firm'].queryset = Firm.objects.all().order_by('firmname')
+        if not self.instance.pk and 'firm' in self.fields:
+            # Default to firm containing 'SHYAM AGRO' if available
+            default_firm = self.fields['firm'].queryset.filter(firmname__icontains='SHYAM AGRO').first()
+            if default_firm:
+                self.fields['firm'].initial = default_firm
+
+    def clean(self):
+        cleaned_data = super().clean()
+        awak_from = cleaned_data.get('awak_from')
+        awak_to = cleaned_data.get('awak_to')
+        firm = cleaned_data.get('firm')
+
+        if awak_from is not None and awak_to is not None:
+            if awak_from > awak_to:
+                raise ValidationError("Awak From cannot be greater than Awak To.")
+
+            # Overlap check with existing books for the same firm
+            qs = AwakBook.objects.filter(firm=firm)
+            if self.current_org:
+                qs = qs.filter(org=self.current_org)
+            if self.instance and self.instance.pk:
+                qs = qs.exclude(pk=self.instance.pk)
+
+            overlap = qs.filter(awak_from__lte=awak_to, awak_to__gte=awak_from)
+            if overlap.exists():
+                conflict = overlap.first()
+                raise ValidationError(f"This range ({awak_from}-{awak_to}) overlaps with existing Book {conflict.book_no} ({conflict.awak_from}-{conflict.awak_to}).")
+
+        return cleaned_data
 
 # --------------------- SALE MASTER FORM ---------------------
 class SaleMasterForm(BlankZeroModelForm):

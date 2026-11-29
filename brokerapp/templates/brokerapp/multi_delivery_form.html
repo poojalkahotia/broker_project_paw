@@ -1,0 +1,534 @@
+{% extends 'brokerapp/base.html' %}
+{% load static %}
+{% block content %}
+
+<div class="container-fluid p-3">
+  <div class="card shadow-sm border-0 mb-4">
+    <div class="card-header bg-primary text-white py-2 d-flex justify-content-between align-items-center">
+      <h6 class="mb-0 fw-bold">
+        <i class="bi bi-truck me-1"></i>
+        {% if sauda %}Edit Multi-Delivery Sauda ({{ sauda.sauda_no }}){% else %}New Multi-Delivery Sauda Contract{% endif %}
+      </h6>
+      <a href="{% url 'multi_delivery_list' %}" class="btn btn-outline-light btn-sm">Exit</a>
+    </div>
+
+    <form method="post" id="multiDeliveryForm">
+      {% csrf_token %}
+      <input type="hidden" name="deliveries_json" id="deliveriesJson" value="{{ deliveries_json|default:'[]' }}">
+
+      <div class="card-body bg-light border-bottom">
+        <!-- HEADER ROW 1: Sauda No, Sauda Date, Sauda Type, Firm -->
+        <div class="row g-2 mb-2">
+          <div class="col-md-3">
+            <label class="form-label mb-1 small fw-semibold">Sauda No / Contract No:</label>
+            <input type="text" name="sauda_no" id="sauda_no" class="form-control form-control-sm fw-bold"
+              value="{% if sauda %}{{ sauda.sauda_no }}{% else %}{{ next_sauda_no }}{% endif %}" required>
+          </div>
+
+          <div class="col-md-3">
+            <label class="form-label mb-1 small fw-semibold">Sauda Date:</label>
+            <input type="date" name="sauda_date" id="sauda_date" class="form-control form-control-sm"
+              value="{% if sauda %}{{ sauda.sauda_date|date:'Y-m-d' }}{% else %}{{ today_date|date:'Y-m-d' }}{% endif %}" required>
+          </div>
+
+          <div class="col-md-3">
+            <label class="form-label mb-1 small fw-semibold">Sauda Type:</label>
+            <select name="sauda_type" id="sauda_type" class="form-select form-select-sm fw-semibold" onchange="recalculateSummary()">
+              <option value="SALE" {% if sauda and sauda.sauda_type == 'SALE' %}selected{% endif %}>Sale (Sales Contract)</option>
+              <option value="PURCHASE" {% if sauda and sauda.sauda_type == 'PURCHASE' %}selected{% endif %}>Purchase (Purchase Contract)</option>
+            </select>
+          </div>
+
+          <div class="col-md-3">
+            <label class="form-label mb-1 small fw-semibold">
+              <a href="{% url 'firm' %}?next=multi_delivery_create" style="text-decoration:none; color:#0b3d91;">
+                Firm <i class="bi bi-plus-circle"></i>
+              </a>:
+            </label>
+            <select name="firm" id="firm" class="form-select form-select-sm">
+              <option value="">-- Select Firm --</option>
+              {% for f in firms %}
+                <option value="{{ f.pk }}" {% if sauda and sauda.firm and sauda.firm.pk == f.pk %}selected{% elif not sauda and "SHYAM AGRO" in f.firmname|upper %}selected{% endif %}>
+                  {{ f.firmname }}
+                </option>
+              {% endfor %}
+            </select>
+          </div>
+        </div>
+
+        <!-- HEADER ROW 2: Party, Broker, Item, Rate -->
+        <div class="row g-2 mb-2">
+          <div class="col-md-4">
+            <label class="form-label mb-1 small fw-semibold">
+              <a href="{% url 'party' %}?next=multi_delivery_create" style="text-decoration:none; color:#0b3d91;">
+                Party (Counterparty) <i class="bi bi-plus-circle"></i>
+              </a>:
+            </label>
+            <select name="party" id="party" class="form-select form-select-sm" required>
+              <option value="">-- Select Party --</option>
+              {% for p in parties %}
+                <option value="{{ p.pk }}" {% if sauda and sauda.party and sauda.party.pk == p.pk %}selected{% endif %}>
+                  {{ p.partyname }}
+                </option>
+              {% endfor %}
+            </select>
+          </div>
+
+          <div class="col-md-3">
+            <label class="form-label mb-1 small fw-semibold">
+              <a href="{% url 'broker' %}?next=multi_delivery_create" style="text-decoration:none; color:#0b3d91;">
+                Broker <i class="bi bi-plus-circle"></i>
+              </a>:
+            </label>
+            <select name="broker" id="broker" class="form-select form-select-sm" required>
+              <option value="">-- Select Broker --</option>
+              {% for b in brokers %}
+                <option value="{{ b.pk }}" {% if sauda and sauda.broker and sauda.broker.pk == b.pk %}selected{% endif %}>
+                  {{ b.brokername }}
+                </option>
+              {% endfor %}
+            </select>
+          </div>
+
+          <div class="col-md-3">
+            <label class="form-label mb-1 small fw-semibold">
+              <a href="{% url 'item_create' %}?next=multi_delivery_create" style="text-decoration:none; color:#0b3d91;">
+                Commodity / Item <i class="bi bi-plus-circle"></i>
+              </a>:
+            </label>
+            <select name="item" id="item" class="form-select form-select-sm" required>
+              <option value="">-- Select Item --</option>
+              {% for it in items %}
+                <option value="{{ it.pk }}" {% if sauda and sauda.item and sauda.item.pk == it.pk %}selected{% endif %}>
+                  {{ it.item_name }}
+                </option>
+              {% endfor %}
+            </select>
+          </div>
+
+          <div class="col-md-2">
+            <label class="form-label mb-1 small fw-semibold">Contract Rate (₹ / Qtl):</label>
+            <input type="number" step="any" name="rate" id="sauda_rate" class="form-control form-control-sm text-end fw-bold"
+              value="{{ sauda.rate|default:'0' }}" oninput="onSaudaRateChange()" required>
+          </div>
+        </div>
+      </div>
+
+      <!-- DELIVERIES SECTION -->
+      <div class="card-body">
+        <h6 class="fw-bold text-primary mb-2 border-bottom pb-2 d-flex justify-content-between align-items-center">
+          <span><i class="bi bi-boxes me-1"></i> Multi-Delivery Parts Register</span>
+          <span class="badge bg-secondary" id="deliveriesCountBadge">0 Parts Added</span>
+        </h6>
+
+        <!-- Inline Delivery Part Add Row -->
+        <div class="p-2 mb-3 bg-light rounded border">
+          <div class="row g-2 align-items-end">
+            <div class="col-md-3">
+              <label class="form-label mb-1 small fw-semibold">Awak No</label>
+              <input type="text" id="del_awak" class="form-control form-control-sm fw-semibold" placeholder="Awak No">
+            </div>
+            <div class="col-md-3">
+              <label class="form-label mb-1 small fw-semibold">Delivery Date</label>
+              <input type="date" id="del_date" class="form-control form-control-sm" value="{{ today_date|date:'Y-m-d' }}">
+            </div>
+            <div class="col-md-2">
+              <label class="form-label mb-1 small fw-semibold">Lot No</label>
+              <input type="text" id="del_lotno" class="form-control form-control-sm" placeholder="Lot No">
+            </div>
+            <div class="col-md-2">
+              <label class="form-label mb-1 small fw-semibold text-nowrap">Bora (Qty)</label>
+              <input type="number" step="any" id="del_bora" class="form-control form-control-sm text-end" placeholder="0">
+            </div>
+            <div class="col-md-1">
+              <label class="form-label mb-1 small fw-semibold text-nowrap">Weight (Qtl)</label>
+              <input type="number" step="any" id="del_weight" class="form-control form-control-sm text-end fw-semibold" placeholder="0.00">
+            </div>
+            <div class="col-md-1">
+              <button type="button" id="addDeliveryBtn" class="btn btn-success btn-sm w-100 fw-bold">
+                <i class="bi bi-plus-lg me-1"></i> Add
+              </button>
+            </div>
+          </div>
+        </div>
+
+        <!-- Deliveries Table -->
+        <div class="table-responsive mb-3">
+          <table class="table table-bordered table-striped align-middle text-center mb-0" style="font-size: 0.88rem;">
+            <thead class="table-dark">
+              <tr>
+                <th style="width: 40px;">#</th>
+                <th>Awak No</th>
+                <th>Delivery Date</th>
+                <th>Lot No</th>
+                <th class="text-end">Bora</th>
+                <th class="text-end">Weight (Qtl)</th>
+                <th style="width: 100px;">Action</th>
+              </tr>
+            </thead>
+            <tbody id="deliveriesTableBody"></tbody>
+            <tfoot class="table-secondary fw-bold text-dark">
+              <tr>
+                <td colspan="4" class="text-end">Totals:</td>
+                <td class="text-end" id="sumBoraDisplay">0</td>
+                <td class="text-end text-success" id="sumWeightDisplay">0.00</td>
+                <td></td>
+              </tr>
+            </tfoot>
+          </table>
+        </div>
+
+        <!-- SUMMARY & FINANCIAL DEDUCTIONS ROW -->
+        <div class="row mt-3">
+          <!-- LEFT SIDE: Notes & Quick Info -->
+          <div class="col-md-6">
+            <div class="card p-3 shadow-sm bg-light border mb-2">
+              <h6 class="fw-bold mb-2 text-primary border-bottom pb-1">Contract Notes / Remark</h6>
+              <div class="d-flex align-items-center mb-2">
+                <label for="remark" class="form-label me-2 mb-0 fw-semibold" style="width: 80px;">Remark:</label>
+                <input type="text" id="remark" name="remark" class="form-control form-control-sm flex-grow-1"
+                  value="{{ sauda.remark|default:'' }}" placeholder="Enter contract terms, delivery notes, etc.">
+              </div>
+              <div class="alert alert-info py-2 px-3 small mb-0">
+                <i class="bi bi-info-circle me-1"></i>
+                <strong>Awak Validation:</strong> Every delivery part with an Awak No. is verified against registered Awak Book ranges for the selected Firm, and duplicate Awak numbers are strictly prevented across all invoices and saudas.
+              </div>
+            </div>
+          </div>
+
+          <!-- RIGHT SIDE: Deductions & Net Amount -->
+          <div class="col-md-6">
+            <!-- Hidden inputs for backend -->
+            <input type="hidden" name="total_bora" id="total_bora" value="{{ sauda.total_bora|default:'0' }}">
+            <input type="hidden" name="total_weight" id="total_weight" value="{{ sauda.total_weight|default:'0' }}">
+
+            <!-- Gross Amount -->
+            <div class="d-flex align-items-center justify-content-end mb-2">
+              <label class="form-label me-2 mb-0 fw-semibold">
+                Gross Amount (₹):
+                <span class="badge bg-warning text-dark border small ms-1" style="font-size:0.65rem;">Editable</span>
+              </label>
+              <input type="number" step="any" id="gross_amount" name="gross_amount" class="form-control text-end w-50 fw-bold"
+                value="{{ sauda.gross_amount|default:'0.00' }}" oninput="onGrossAmountManualEdit()">
+            </div>
+
+            <!-- Batav -->
+            <div class="d-flex align-items-center justify-content-end mb-2">
+              <label class="form-label me-2 mb-0">Batav (% & ₹):</label>
+              <input type="number" step="any" id="batavpercent" name="batavpercent" class="form-control text-end w-25 me-2"
+                placeholder="%" value="{{ sauda.batavpercent|default:'' }}" oninput="recalculateSummary()">
+              <input type="number" step="any" id="batavamt" name="batavamt" class="form-control text-end w-25" readonly
+                value="{{ sauda.batavamt|default:'0.00' }}">
+            </div>
+
+            <!-- Dalali -->
+            <div class="d-flex align-items-center justify-content-end mb-2">
+              <label class="form-label me-2 mb-0">Dalali (Rs/Qtl & ₹):</label>
+              <input type="number" step="any" id="dr" name="dr" class="form-control text-end w-25 me-2"
+                placeholder="Rs/Q" value="{{ sauda.dr|default:'' }}" oninput="recalculateSummary()">
+              <input type="number" step="any" id="dramt" name="dramt" class="form-control text-end w-25" readonly
+                value="{{ sauda.dramt|default:'0.00' }}">
+            </div>
+
+            <!-- QI -->
+            <div class="d-flex align-items-center justify-content-end mb-2">
+              <label class="form-label me-2 mb-0">QI Deduction (₹):</label>
+              <input type="number" step="any" id="qi" name="qi" class="form-control text-end w-50"
+                value="{{ sauda.qi|default:'0.00' }}" oninput="recalculateSummary()">
+            </div>
+
+            <!-- Other -->
+            <div class="d-flex align-items-center justify-content-end mb-2">
+              <label class="form-label me-2 mb-0">Other:</label>
+              <select name="other_sign" id="other_sign" class="form-select w-auto me-2" onchange="recalculateSummary()">
+                <option value="-" {% if sauda and sauda.other_sign == '-' %}selected{% endif %}>-</option>
+                <option value="+" {% if sauda and sauda.other_sign == '+' %}selected{% endif %}>+</option>
+              </select>
+              <input type="number" step="any" id="other" name="other" class="form-control text-end w-50"
+                value="{{ sauda.other|default:'0.00' }}" oninput="recalculateSummary()">
+            </div>
+
+            <!-- Total Before Advance -->
+            <div class="d-flex align-items-center justify-content-end mb-2">
+              <label class="form-label me-2 mb-0 fw-bold">Total (₹):</label>
+              <input type="number" step="any" id="total" name="total" class="form-control text-end w-50 fw-bold" readonly
+                value="{{ sauda.total|default:'0.00' }}">
+            </div>
+
+            <!-- Advance -->
+            <div class="d-flex align-items-center justify-content-end mb-2">
+              <label class="form-label me-2 mb-0">Advance:</label>
+              <select name="advance_sign" id="advance_sign" class="form-select w-auto me-2" onchange="recalculateSummary()">
+                <option value="-" {% if sauda and sauda.advance_sign == '-' %}selected{% endif %}>-</option>
+                <option value="+" {% if sauda and sauda.advance_sign == '+' %}selected{% endif %}>+</option>
+              </select>
+              <input type="number" step="any" id="advance" name="advance" class="form-control text-end w-50"
+                value="{{ sauda.advance|default:'0.00' }}" oninput="recalculateSummary()">
+            </div>
+
+            <!-- Net Amount -->
+            <div class="d-flex align-items-center justify-content-end mb-2">
+              <label class="form-label me-2 mb-0 fw-bold text-success fs-6">Net Amount (₹):</label>
+              <input type="number" step="any" id="netamt" name="netamt" class="form-control text-end w-50 fw-bold text-success fs-6" readonly
+                value="{{ sauda.netamt|default:'0.00' }}">
+            </div>
+          </div>
+        </div>
+
+        <!-- FORM ACTION BUTTONS -->
+        <div class="d-flex justify-content-end gap-2 mt-3 pt-3 border-top">
+          <a href="{% url 'multi_delivery_list' %}" class="btn btn-secondary">Cancel</a>
+          <button type="submit" id="saveSaudaBtn" class="btn btn-success fw-bold px-4">
+            <i class="bi bi-check-circle me-1"></i> Save Multi-Delivery Sauda
+          </button>
+        </div>
+      </div>
+    </form>
+  </div>
+</div>
+
+<script>
+  let deliveriesArray = [];
+  try {
+    const raw = document.getElementById('deliveriesJson').value;
+    if (raw) deliveriesArray = JSON.parse(raw);
+  } catch (e) {
+    deliveriesArray = [];
+  }
+
+  let isGrossManuallyEdited = false;
+  let lastCalcWeight = 0;
+  let lastCalcRate = 0;
+
+  function getFloat(id) {
+    const el = document.getElementById(id);
+    if (!el) return 0;
+    const v = parseFloat(el.value);
+    return isNaN(v) ? 0 : v;
+  }
+
+  function setVal(id, val) {
+    const el = document.getElementById(id);
+    if (!el) return;
+    el.value = (val === null || val === undefined) ? '' : Number(val).toFixed(2);
+  }
+
+  function onGrossAmountManualEdit() {
+    isGrossManuallyEdited = true;
+    recalculateSummary();
+  }
+
+  function onSaudaRateChange() {
+    isGrossManuallyEdited = false;
+    recalculateSummary();
+  }
+
+  function updateDeliveriesUI() {
+    const tbody = document.getElementById('deliveriesTableBody');
+    tbody.innerHTML = '';
+
+    let sumBora = 0;
+    let sumWeight = 0;
+
+    deliveriesArray.forEach((d, idx) => {
+      sumBora += Number(d.bora || 0);
+      sumWeight += Number(d.weight || 0);
+
+      const tr = document.createElement('tr');
+      tr.innerHTML = `
+        <td>${idx + 1}</td>
+        <td class="fw-semibold text-primary">${d.awakno || '-'}</td>
+        <td>${d.date || '-'}</td>
+        <td>${d.lotno || '-'}</td>
+        <td class="text-end">${Number(d.bora || 0).toFixed(0)}</td>
+        <td class="text-end fw-bold text-success">${Number(d.weight || 0).toFixed(2)}</td>
+        <td>
+          <button type="button" class="btn btn-danger btn-sm py-0 px-2" onclick="removeDelivery(${idx})">
+            <i class="bi bi-trash"></i>
+          </button>
+        </td>
+      `;
+      tbody.appendChild(tr);
+    });
+
+    document.getElementById('sumBoraDisplay').textContent = sumBora.toFixed(0);
+    document.getElementById('sumWeightDisplay').textContent = sumWeight.toFixed(2);
+    document.getElementById('total_bora').value = sumBora;
+    document.getElementById('total_weight').value = sumWeight;
+    document.getElementById('deliveriesCountBadge').textContent = `${deliveriesArray.length} Parts Added`;
+    document.getElementById('deliveriesJson').value = JSON.stringify(deliveriesArray);
+
+    recalculateSummary();
+  }
+
+  function removeDelivery(idx) {
+    deliveriesArray.splice(idx, 1);
+    updateDeliveriesUI();
+  }
+
+  document.getElementById('addDeliveryBtn').addEventListener('click', function () {
+    const dDate = document.getElementById('del_date').value;
+    const dAwak = (document.getElementById('del_awak').value || '').trim();
+    const dBora = getFloat('del_bora');
+    const dWeight = getFloat('del_weight');
+    const dLot = (document.getElementById('del_lotno').value || '').trim();
+
+    if (!dDate) { alert('Select delivery date'); return; }
+    if (dBora <= 0 && dWeight <= 0) { alert('Enter bora or weight for this delivery part'); return; }
+
+    // Check duplicate Awak No within current list
+    if (dAwak) {
+      const exists = deliveriesArray.some(item => (item.awakno || '').toLowerCase() === dAwak.toLowerCase());
+      if (exists) {
+        alert(`Awak No '${dAwak}' is already added in this sauda's delivery parts!`);
+        return;
+      }
+    }
+
+    deliveriesArray.push({
+      date: dDate,
+      awakno: dAwak,
+      bora: dBora,
+      weight: dWeight,
+      lotno: dLot,
+    });
+
+    // Reset row inputs
+    document.getElementById('del_awak').value = '';
+    document.getElementById('del_bora').value = '';
+    document.getElementById('del_weight').value = '';
+    document.getElementById('del_lotno').value = '';
+
+    updateDeliveriesUI();
+  });
+
+  function recalculateSummary() {
+    const totalWeight = getFloat('total_weight');
+    const rate = getFloat('sauda_rate');
+
+    let gross = 0;
+    if (totalWeight > 0 && rate > 0) {
+      gross = (totalWeight * rate) / 100;
+    }
+
+    if (!isGrossManuallyEdited || totalWeight !== lastCalcWeight || rate !== lastCalcRate) {
+      setVal('gross_amount', gross);
+      lastCalcWeight = totalWeight;
+      lastCalcRate = rate;
+      isGrossManuallyEdited = false;
+    } else {
+      gross = getFloat('gross_amount');
+    }
+
+    // Batav
+    const batavPercent = getFloat('batavpercent');
+    const batavAmt = (gross * batavPercent) / 100;
+    setVal('batavamt', batavAmt);
+
+    // Dalali: dr Rs per Quintal on total weight
+    const dr = getFloat('dr');
+    const dramt = (totalWeight * dr) / 100;
+    setVal('dramt', dramt);
+
+    const qi = getFloat('qi');
+    const other = getFloat('other');
+    const otherSign = document.getElementById('other_sign') ? document.getElementById('other_sign').value : '-';
+    const otherFactor = otherSign === '+' ? 1 : -1;
+
+    const saudaType = document.getElementById('sauda_type') ? document.getElementById('sauda_type').value : 'SALE';
+
+    // In Sale: Dalali is deducted (- dramt)
+    // In Purchase: Dalali is added (+ dramt)
+    let total = 0;
+    if (saudaType === 'SALE') {
+      total = gross - batavAmt - dramt - qi + (other * otherFactor);
+    } else {
+      total = gross - batavAmt + dramt - qi + (other * otherFactor);
+    }
+    setVal('total', total);
+
+    const advance = getFloat('advance');
+    const advSign = document.getElementById('advance_sign') ? document.getElementById('advance_sign').value : '-';
+    const advFactor = advSign === '+' ? 1 : -1;
+    const net = total + (advance * advFactor);
+    setVal('netamt', net);
+  }
+
+  // Auto-generate suggested human-readable Sauda No: 01_Party_Broker_DDMM
+  let userManuallyChangedSaudaNo = {% if sauda %}true{% else %}false{% endif %};
+
+  function updateSuggestedSaudaNo() {
+    if (userManuallyChangedSaudaNo) return;
+
+    const partySelect = document.getElementById('party');
+    const brokerSelect = document.getElementById('broker');
+    const dateInput = document.getElementById('sauda_date');
+    const saudaNoInput = document.getElementById('sauda_no');
+
+    if (!saudaNoInput) return;
+
+    const partyId = partySelect ? partySelect.value : '';
+    const brokerId = brokerSelect ? brokerSelect.value : '';
+    const dateVal = dateInput ? dateInput.value : '';
+
+    // If both party and broker are selected, fetch intelligent serial suggestion
+    const url = `{% url 'multi_delivery_suggest_no' %}?party=${encodeURIComponent(partyId)}&broker=${encodeURIComponent(brokerId)}&date=${encodeURIComponent(dateVal)}`;
+
+    fetch(url)
+      .then(response => response.json())
+      .then(data => {
+        if (data && data.suggested_no && !userManuallyChangedSaudaNo) {
+          saudaNoInput.value = data.suggested_no;
+        }
+      })
+      .catch(err => {
+        // Fallback local format
+        let pName = 'PARTY';
+        if (partySelect && partySelect.selectedIndex > 0) {
+          const txt = partySelect.options[partySelect.selectedIndex].text.trim().split(/\s+/)[0];
+          pName = txt.replace(/[^A-Za-z0-9]/g, '').toUpperCase().substring(0, 12) || 'PARTY';
+        }
+        let bName = 'DIRECT';
+        if (brokerSelect && brokerSelect.selectedIndex > 0) {
+          const txt = brokerSelect.options[brokerSelect.selectedIndex].text.trim().split(/\s+/)[0];
+          bName = txt.replace(/[^A-Za-z0-9]/g, '').toUpperCase().substring(0, 10) || 'DIRECT';
+        }
+        let dStr = '0101';
+        if (dateVal) {
+          const parts = dateVal.split('-');
+          if (parts.length === 3) dStr = parts[2] + parts[1];
+        }
+        if (!userManuallyChangedSaudaNo) {
+          saudaNoInput.value = `01_${pName}_${bName}_${dStr}`;
+        }
+      });
+  }
+
+  document.addEventListener('DOMContentLoaded', function () {
+    updateDeliveriesUI();
+
+    const saudaNoInput = document.getElementById('sauda_no');
+    if (saudaNoInput) {
+      saudaNoInput.addEventListener('input', function() {
+        userManuallyChangedSaudaNo = true;
+      });
+    }
+
+    const partyEl = document.getElementById('party');
+    const brokerEl = document.getElementById('broker');
+    const dateEl = document.getElementById('sauda_date');
+
+    if (partyEl) partyEl.addEventListener('change', updateSuggestedSaudaNo);
+    if (brokerEl) brokerEl.addEventListener('change', updateSuggestedSaudaNo);
+    if (dateEl) dateEl.addEventListener('change', updateSuggestedSaudaNo);
+
+    // Initial check on create if already prefilled
+    {% if not sauda %}
+    if (partyEl && partyEl.value) {
+      updateSuggestedSaudaNo();
+    }
+    {% endif %}
+  });
+</script>
+
+{% endblock %}

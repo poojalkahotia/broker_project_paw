@@ -12,6 +12,8 @@ function calcWeight({ partyId, millId, frkId, diffId, mode }) {
         diff = 0;
     }
 
-    document.getElementById(frkId).value = frk.toFixed(2);
-    document.getElementById(diffId).value = diff.toFixed(2);
+    const frkEl = frkId ? document.getElementById(frkId) : null;
+    if (frkEl) frkEl.value = frk.toFixed(2);
+    const diffEl = diffId ? document.getElementById(diffId) : null;
+    if (diffEl) diffEl.value = diff.toFixed(2);
 }

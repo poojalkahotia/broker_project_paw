@@ -16,8 +16,30 @@
       <!-- FORM -->
       <form id="sale-search-form" method="get" action="{% url 'sale_search' %}">
 
-        <!-- Row 1: Party Name + Search -->
+        <!-- Row 1: Filters + Search -->
         <div class="row g-2 align-items-end">
+
+      <!-- Awak / Jawak No. -->
+      <div class="col-auto" style="min-width:140px;">
+        <label for="awakno" class="form-label mb-1">Awak / Jawak No</label>
+        <input type="text"
+              name="awakno"
+              id="awakno"
+              class="form-control form-control-sm"
+              value="{{ request.GET.awakno|default_if_none:'' }}"
+              placeholder="Awak / Jawak No">
+      </div>
+
+      <!-- S. No. -->
+      <div class="col-auto" style="min-width:140px;">
+        <label for="sno" class="form-label mb-1">S. No.</label>
+        <input type="text"
+              name="sno"
+              id="sno"
+              class="form-control form-control-sm"
+              value="{{ request.GET.sno|default_if_none:'' }}"
+              placeholder="S. No.">
+      </div>
 
       <!-- Party -->
       <div class="col-auto" style="min-width:200px;">
@@ -76,22 +98,33 @@
           <table class="table table-sm table-hover align-middle">
             <thead class="table-light">
               <tr>
-                <th>Lot No</th>
+                <th>Awak/Jawak No</th>
+                <th>S. No.</th>
+                <th>Inv No</th>
+                <th>Date</th>
                 <th>Party Name</th>
                 <th>Broker</th>
                 <th>Firm</th>
-                <th>Inv No</th>
+                <th>Lot No</th>
+                <th>Actions</th>
               </tr>
             </thead>
 
             <tbody>
               {% for s in sales %}
               <tr>
-                <td>{{ s.lotno }}</td>
+                <td>{{ s.salemaster.awakno|default:s.salemaster.extra|default:"—" }}</td>
+                <td>{{ s.salemaster.serial_no|default:"—" }}</td>
+                <td>{{ s.salemaster.invno }}</td>
+                <td>{{ s.salemaster.invdate|date:"d-m-Y" }}</td>
                 <td>{{ s.salemaster.party.partyname }}</td>
                 <td>{{ s.salemaster.broker.brokername }}</td>
                 <td>{{ s.salemaster.firm.firmname }}</td>
-                <td>{{ s.salemaster.invno }}</td>
+                <td>{{ s.lotno }}</td>
+                <td>
+                  <a href="{% url 'sale_form_update' s.salemaster.invno %}" class="btn btn-xs btn-outline-primary py-0 px-1 me-1" style="font-size:11px;">Edit</a>
+                  <a href="{% url 'sale_invoice_pdf' s.salemaster.invno %}" target="_blank" class="btn btn-xs btn-outline-secondary py-0 px-1" style="font-size:11px;">Print</a>
+                </td>
               </tr>
               {% endfor %}
             </tbody>

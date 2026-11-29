@@ -1,0 +1,111 @@
+{% extends 'brokerapp/base.html' %}
+{% load static %}
+{% block content %}
+
+<div class="container-fluid p-3">
+  <div class="card shadow-sm border-0 mb-3">
+    <div class="card-header bg-dark text-white py-2 d-flex justify-content-between align-items-center">
+      <h6 class="mb-0 fw-bold"><i class="bi bi-shield-check me-1"></i> Awak Number Audit & Missing Leaves Register</h6>
+      <div class="d-flex gap-2">
+        <a href="{% url 'awak_books' %}" class="btn btn-primary btn-sm">
+          <i class="bi bi-journal-plus me-1"></i> Manage Books
+        </a>
+        <a href="{% url 'dashboard' %}" class="btn btn-outline-light btn-sm">Exit</a>
+      </div>
+    </div>
+    
+    <!-- Filter Bar -->
+    <div class="card-body bg-light border-bottom py-2">
+      <form method="get" class="row g-2 align-items-center">
+        <div class="col-auto">
+          <label class="form-label mb-0 fw-semibold small">Filter by Firm:</label>
+        </div>
+        <div class="col-md-4">
+          <select name="firm" class="form-select form-select-sm" onchange="this.form.submit()">
+            <option value="">-- All Registered Firms --</option>
+            {% for f in firms %}
+              <option value="{{ f.pk }}" {% if selected_firm and selected_firm.pk == f.pk %}selected{% endif %}>
+                {{ f.firmname }}
+              </option>
+            {% endfor %}
+          </select>
+        </div>
+        {% if selected_firm %}
+        <div class="col-auto">
+          <a href="{% url 'awak_audit' %}" class="btn btn-outline-secondary btn-sm">Clear Filter</a>
+        </div>
+        {% endif %}
+      </form>
+    </div>
+
+    <!-- Audit Results -->
+    <div class="card-body p-3">
+      {% if audit_data %}
+        {% for item in audit_data %}
+        <div class="card mb-3 border">
+          <div class="card-header bg-light d-flex justify-content-between align-items-center py-2">
+            <div>
+              <span class="fw-bold text-primary">{{ item.book.firm }}</span> &mdash;
+              <span class="badge bg-secondary">Book {{ item.book.book_no }}</span>
+              <span class="text-muted ms-2 small">Range: <strong>{{ item.book.awak_from }}</strong> to <strong>{{ item.book.awak_to }}</strong></span>
+            </div>
+            <div>
+              <span class="badge bg-info text-dark me-1">Total: {{ item.total_capacity }}</span>
+              <span class="badge bg-success me-1">Used: {{ item.used_count }}</span>
+              <span class="badge {% if item.missing_count > 0 %}bg-warning text-dark{% else %}bg-secondary{% endif %}">
+                Unused / Missing: {{ item.missing_count }}
+              </span>
+            </div>
+          </div>
+          <div class="card-body py-2">
+            <div class="row">
+              <div class="col-md-6 border-end">
+                <h6 class="small fw-bold text-danger mb-1"><i class="bi bi-exclamation-triangle me-1"></i> Missing / Unused Awak Numbers:</h6>
+                <div class="p-2 bg-light rounded small" style="max-height: 120px; overflow-y: auto;">
+                  {% if item.missing_count > 0 %}
+                    <strong class="text-danger">{{ item.missing_ranges_display }}</strong>
+                    <div class="mt-1 text-muted">
+                      Individual: 
+                      {% for n in item.missing_nums %}
+                        <span class="badge bg-outline-danger border text-danger me-1">{{ n }}</span>
+                      {% endfor %}
+                    </div>
+                  {% else %}
+                    <span class="text-success"><i class="bi bi-check-circle me-1"></i> All {{ item.total_capacity }} numbers in this book have been recorded!</span>
+                  {% endif %}
+                </div>
+              </div>
+              <div class="col-md-6">
+                <h6 class="small fw-bold text-success mb-1"><i class="bi bi-check2-all me-1"></i> Usage Status Summary:</h6>
+                <p class="small text-muted mb-1">
+                  {{ item.used_count }} out of {{ item.total_capacity }} invoice leaves recorded.
+                  Completion rate: 
+                  <strong>
+                    {% widthratio item.used_count item.total_capacity 100 %}%
+                  </strong>
+                </p>
+                <div class="progress" style="height: 12px;">
+                  <div class="progress-bar bg-success" role="progressbar" 
+                       style="width: {% widthratio item.used_count item.total_capacity 100 %}%;" 
+                       aria-valuenow="{{ item.used_count }}" aria-valuemin="0" aria-valuemax="{{ item.total_capacity }}">
+                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+        {% endfor %}
+      {% else %}
+        <div class="text-center py-5 text-muted">
+          <i class="bi bi-journal-x fs-1 d-block mb-2 text-secondary"></i>
+          <h5>No Awak Books Found</h5>
+          <p class="small">Register an Awak Book in the <a href="{% url 'awak_books' %}">Awak Book Register</a> to start auditing.</p>
+        </div>
+      {% endif %}
+    </div>
+
+  </div>
+</div>
+
+{% endblock %}
+

@@ -1,0 +1,238 @@
+{% extends 'brokerapp/base.html' %}
+{% load static %}
+{% block content %}
+
+<div class="container-fluid p-2">
+  <div class="card shadow-sm">
+    <div class="card-header party-stmt-header">
+      <div class="d-flex justify-content-between align-items-center">
+        <h6 class="mb-0 fw-bold"><i class="bi bi-file-earmark-spreadsheet me-1"></i> Broker Sauda Summary Statement</h6>
+
+        <div class="d-flex gap-2">
+          {% if selected_broker %}
+          <a href="{% url 'broker_statement' %}?broker={{ selected_broker.pk }}" class="btn btn-sm btn-outline-info">
+            Broker Ledger
+          </a>
+          {% endif %}
+          <a href="{% url 'dashboard' %}" class="btn btn-sm btn-outline-secondary px-3">Exit</a>
+        </div>
+      </div>
+    </div>
+
+    <!-- Multi-Dimensional Filter Bar -->
+    <div class="card-body bg-light border-bottom py-2">
+      <form method="get" id="sauda-summary-filter-form" class="row g-2 align-items-end">
+        <!-- Broker -->
+        <div class="col-md-3 col-sm-6">
+          <label class="form-label small fw-bold text-muted mb-1">Select Broker <span class="text-danger">*</span></label>
+          <select name="broker" id="broker-select" class="form-select form-select-sm" required>
+            <option value="">-- Select Broker --</option>
+            {% for b in brokers %}
+              <option value="{{ b.pk }}" {% if selected_broker and selected_broker.pk == b.pk %}selected{% endif %}>
+                {{ b.brokername }}
+              </option>
+            {% endfor %}
+          </select>
+        </div>
+
+        <!-- Sauda Type -->
+        <div class="col-md-2 col-sm-6">
+          <label class="form-label small fw-bold text-muted mb-1">Sauda Type</label>
+          <select name="sauda_type" id="sauda_type" class="form-select form-select-sm">
+            <option value="">All Types</option>
+            <option value="SALE" {% if sauda_type_filter == 'SALE' %}selected{% endif %}>Sale</option>
+            <option value="PURCHASE" {% if sauda_type_filter == 'PURCHASE' %}selected{% endif %}>Purchase</option>
+            <option value="MULTI" {% if sauda_type_filter == 'MULTI' %}selected{% endif %}>Multi-Delivery</option>
+          </select>
+        </div>
+
+        <!-- Party -->
+        <div class="col-md-2 col-sm-6">
+          <label class="form-label small fw-bold text-muted mb-1">Party (Counterparty)</label>
+          <select name="party" id="party-filter" class="form-select form-select-sm">
+            <option value="">All Parties</option>
+            {% for p in parties %}
+              <option value="{{ p.pk }}" {% if party_filter == p.pk|stringformat:"s" %}selected{% endif %}>
+                {{ p.partyname }}
+              </option>
+            {% endfor %}
+          </select>
+        </div>
+
+        <!-- Firm -->
+        <div class="col-md-2 col-sm-6">
+          <label class="form-label small fw-bold text-muted mb-1">Firm</label>
+          <select name="firm" id="firm-filter" class="form-select form-select-sm">
+            <option value="">All Firms</option>
+            {% for f in firms %}
+              <option value="{{ f.pk }}" {% if firm_filter == f.pk|stringformat:"s" %}selected{% endif %}>
+                {{ f.firmname }}
+              </option>
+            {% endfor %}
+          </select>
+        </div>
+
+        <!-- From Date -->
+        <div class="col-md-1 col-sm-6">
+          <label class="form-label small fw-bold text-muted mb-1">From</label>
+          <input type="date" name="start_date" class="form-control form-control-sm" value="{{ start_date }}">
+        </div>
+
+        <!-- To Date -->
+        <div class="col-md-1 col-sm-6">
+          <label class="form-label small fw-bold text-muted mb-1">To</label>
+          <input type="date" name="end_date" class="form-control form-control-sm" value="{{ end_date }}">
+        </div>
+
+        <!-- Actions -->
+        <div class="col-md-1 col-sm-6 d-flex gap-1">
+          <button type="submit" class="btn btn-sm btn-primary w-100 fw-bold">Filter</button>
+          {% if selected_broker %}
+          <a href="{% url 'broker_sauda_summary' %}?broker={{ selected_broker.pk }}" class="btn btn-sm btn-outline-secondary" title="Reset Filters">
+            <i class="bi bi-arrow-counterclockwise"></i>
+          </a>
+          {% endif %}
+        </div>
+      </form>
+    </div>
+
+    <!-- Quick Instant Table Search Bar -->
+    {% if selected_broker and records %}
+    <div class="px-3 py-2 bg-white border-bottom d-flex justify-content-between align-items-center">
+      <div class="input-group input-group-sm" style="max-width: 350px;">
+        <span class="input-group-text bg-light"><i class="bi bi-search"></i></span>
+        <input type="text" id="tableQuickSearch" class="form-control" placeholder="Quick search in visible results...">
+      </div>
+      <div class="small text-muted" id="tableFilterCount">
+        Showing {{ records|length }} records
+      </div>
+    </div>
+    {% endif %}
+
+    <div class="card-body p-0">
+      <div class="table-responsive">
+        <table class="table table-sm table-hover mb-0 align-middle">
+          <thead class="table-dark small text-center">
+            <tr>
+              <th style="width: 5%;">#</th>
+              <th style="width: 12%;">Date of Sauda</th>
+              <th style="width: 10%;">Sauda Type</th>
+              <th style="width: 10%;">Inv / S.No</th>
+              <th style="width: 25%;" class="text-start">Party with which Sauda is Done</th>
+              <th style="width: 15%;" class="text-start">Firm</th>
+              <th style="width: 11%;" class="text-end">Final Weight (Qtl)</th>
+              <th style="width: 12%;" class="text-end">Dalali Calculated (₹)</th>
+            </tr>
+          </thead>
+
+          <tbody class="small">
+            {% if records %}
+              {% for r in records %}
+                <tr>
+                  <td class="text-center text-muted">{{ forloop.counter }}</td>
+                  <td class="text-center fw-semibold">{{ r.date|date:'d-m-Y'|default:'-' }}</td>
+                  <td class="text-center">
+                    {% if r.is_multi_delivery %}
+                      <span class="badge bg-info text-dark">{{ r.sauda_type }}</span>
+                    {% elif r.sauda_type == 'Sale' %}
+                      <span class="badge bg-primary">Sale</span>
+                    {% else %}
+                      <span class="badge bg-success">Purchase</span>
+                    {% endif %}
+                  </td>
+                  <td class="text-center">
+                    {% if r.is_multi_delivery %}
+                      <a href="{% url 'multi_delivery_edit' r.md_id %}" class="text-decoration-none fw-semibold text-info">#{{ r.invno }}</a>
+                    {% elif r.sauda_type == 'Sale' %}
+                      <a href="{% url 'sale_form_update' r.invno %}" class="text-decoration-none fw-semibold text-primary">#{{ r.invno }} ({{ r.serial_no }})</a>
+                    {% else %}
+                      <a href="{% url 'purchase_form_update' r.invno %}" class="text-decoration-none fw-semibold text-success">#{{ r.invno }} ({{ r.serial_no }})</a>
+                    {% endif %}
+                  </td>
+                  <td class="text-start fw-bold">{{ r.party }}</td>
+                  <td class="text-start text-muted">{{ r.firm }}</td>
+                  <td class="text-end fw-semibold">{{ r.final_weight|floatformat:2 }}</td>
+                  <td class="text-end fw-bold text-success">{{ r.dalali|floatformat:2 }}</td>
+                </tr>
+              {% endfor %}
+            {% else %}
+              <tr>
+                <td colspan="8" class="text-center text-muted py-4">
+                  {% if selected_broker %}
+                    No Sauda transactions found for broker <strong>{{ selected_broker.brokername }}</strong>.
+                  {% else %}
+                    Select a broker and click <strong>Show</strong> to view the Sauda summary statement.
+                  {% endif %}
+                </td>
+              </tr>
+            {% endif %}
+          </tbody>
+
+          {% if records %}
+          <tfoot class="table-light small fw-bold">
+            <tr>
+              <th colspan="6" class="text-end">Total:</th>
+              <th class="text-end text-primary">{{ total_weight|floatformat:2 }}</th>
+              <th class="text-end text-success">{{ total_dalali|floatformat:2 }}</th>
+            </tr>
+          </tfoot>
+          {% endif %}
+        </table>
+      </div>
+    </div>
+
+    <!-- Footer Controls -->
+    {% if selected_broker and records %}
+    <div class="card-footer bg-white d-flex justify-content-between align-items-center">
+      <div class="small text-muted">
+        Showing <strong>{{ records|length }}</strong> sauda transactions for <strong>{{ selected_broker.brokername }}</strong>.
+      </div>
+      <div>
+        <form method="post" target="_blank" class="d-inline">
+          {% csrf_token %}
+          <input type="hidden" name="broker" value="{{ selected_broker.pk }}">
+          <input type="hidden" name="sauda_type" value="{{ sauda_type_filter }}">
+          <input type="hidden" name="party" value="{{ party_filter }}">
+          <input type="hidden" name="firm" value="{{ firm_filter }}">
+          <input type="hidden" name="start_date" value="{{ start_date }}">
+          <input type="hidden" name="end_date" value="{{ end_date }}">
+          <button type="submit" name="action" value="pdf" class="btn btn-sm btn-outline-danger">
+            <i class="bi bi-file-earmark-pdf me-1"></i> Export PDF
+          </button>
+        </form>
+        <button type="button" class="btn btn-sm btn-outline-secondary" onclick="window.print()">
+          <i class="bi bi-printer me-1"></i> Print
+        </button>
+      </div>
+    </div>
+    {% endif %}
+
+  </div>
+</div>
+
+<script>
+document.addEventListener('DOMContentLoaded', function() {
+  const searchInput = document.getElementById('tableQuickSearch');
+  if (searchInput) {
+    searchInput.addEventListener('input', function() {
+      const q = this.value.toLowerCase().trim();
+      const rows = document.querySelectorAll('tbody tr');
+      let visibleCount = 0;
+      rows.forEach(r => {
+        const text = r.textContent.toLowerCase();
+        if (!q || text.includes(q)) {
+          r.style.display = '';
+          visibleCount++;
+        } else {
+          r.style.display = 'none';
+        }
+      });
+      const countEl = document.getElementById('tableFilterCount');
+      if (countEl) countEl.textContent = `Showing ${visibleCount} records`;
+    });
+  }
+});
+</script>
+
+{% endblock %}
+

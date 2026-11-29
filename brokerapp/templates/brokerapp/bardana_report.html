@@ -11,7 +11,7 @@
   <div class="card-body">
 
     <!-- 🔍 FILTER BAR -->
-    <form method="get" class="row g-2 align-items-end sticky-top bg-white py-2 border-bottom mb-3" style="z-index:10;">
+    <form method="get" class="row g-2 align-items-end sticky-top bg-white py-2 border-bottom mb-3 d-print-none" style="z-index:10;">
       <div class="col-md-2 col-sm-6">
         <label class="form-label">Start Date</label>
         <input type="date" name="start_date" class="form-control form-control-sm" value="{{ start_date }}">
@@ -25,7 +25,8 @@
         <select name="party" class="form-select form-select-sm">
           <option value="all">All</option>
           {% for p in parties %}
-            <option value="{{ p.pk }}" {% if selected_party == p.pk|stringformat:"s" %}selected{% endif %}>{{ p.partyname }}</option>
+          <option value="{{ p.pk }}" {% if selected_party == p.pk|stringformat:"s" %}selected{% endif %}>{{ p.partyname }}
+          </option>
           {% endfor %}
         </select>
       </div>
@@ -34,7 +35,7 @@
         <select name="broker" class="form-select form-select-sm">
           <option value="all">All</option>
           {% for b in brokers %}
-            <option value="{{ b.pk }}" {% if selected_broker == b.pk|stringformat:"s" %}selected{% endif %}>{{ b.brokername }}</option>
+          <option value="{{ b.pk }}" {% if selected_broker == b.pk|stringformat:"s" %}selected{% endif %}>{{ b.brokername }}</option>
           {% endfor %}
         </select>
       </div>
@@ -55,92 +56,132 @@
 
     <!-- 📊 REPORT TABLE -->
     {% if report_data %}
-      {% for group in report_data %}
-        <div class="table-responsive mt-4">
-          <h6 class="bg-light p-2 border rounded"><i class="fas fa-layer-group"></i> {{ group.group }}</h6>
-          <table class="table table-sm table-bordered align-middle text-center">
-            <thead class="table-primary">
-              <tr>
-                <th>Date</th>
-                <th>Party</th>
-                <th>Broker</th>
-                <th>BN</th>
-                <th>BO</th>
-                <th>Item</th>
-              </tr>
-            </thead>
-            <tbody>
-              {% for d in group.items %}
-              <tr>
-                <td>{{ d.salemaster.invdate|date:"d-m-Y" }}</td>
-                <td>{{ d.salemaster.party.partyname }}</td>
-                <td>{{ d.salemaster.broker.brokername }}</td>
-                <td>{{ d.bn|floatformat:2 }}</td>
-                <td>{{ d.bo|floatformat:2 }}</td>
-                <td>{{ d.item.item_name }}</td>
-              </tr>
-              {% endfor %}
-            </tbody>
-            <!-- ✅ TOTAL ROW ADDED -->
-            <tfoot class="table-light fw-bold">
-              <tr>
-                <td colspan="3" class="text-end">Total</td>
-                <td>{{ group.total_bn|floatformat:2 }}</td>
-                <td>{{ group.total_bo|floatformat:2 }}</td>
-                <td></td>
-              </tr>
-            </tfoot>
-          </table>
-        </div>
-      {% endfor %}
+    {% for group in report_data %}
+    <div class="table-responsive mt-4">
+      <div class="bg-light border-start border-4 border-primary p-2 mb-2 rounded shadow-sm d-flex justify-content-between align-items-center">
+        <span class="fw-bold text-dark"><i class="fas fa-layer-group text-primary me-2"></i>{{ group.group }}</span>
+      </div>
+      <table class="table table-sm table-bordered align-middle text-center mb-4">
+        <thead class="table-primary text-dark">
+          <tr>
+            <th>Date</th>
+            <th>Party</th>
+            <th>Broker</th>
+            <th>Bora Type</th>
+            <th>BN</th>
+            <th>BO</th>
+            <th>Return Bags</th>
+            <th>Item</th>
+          </tr>
+        </thead>
+        <tbody>
+          {% for d in group.items %}
+          <tr>
+            <td>{{ d.salemaster.invdate|date:"d-m-Y" }}</td>
+            <td class="text-start ps-2">{{ d.salemaster.party.partyname }}</td>
+            <td class="text-start ps-2">{{ d.salemaster.broker.brokername }}</td>
+            <td>
+              {% if d.bora_type == "PURCHASE" %}
+              <span class="badge bg-secondary">Purchase</span>
+              {% else %}
+              <span class="badge bg-info text-dark">Return</span>
+              {% endif %}
+            </td>
+            <td class="text-end pe-2">{{ d.bn|floatformat:2 }}</td>
+            <td class="text-end pe-2">{{ d.bo|floatformat:2 }}</td>
+            <td class="text-end pe-2">
+              {% if d.bora_type == "RETURN" %}
+              <strong>{{ d.bora|floatformat:0 }}</strong>
+              {% else %}
+              0
+              {% endif %}
+            </td>
+            <td class="text-start ps-2">{{ d.item.item_name }}</td>
+          </tr>
+          {% endfor %}
+        </tbody>
+        <!-- ✅ TOTAL ROW ADDED -->
+        <tfoot class="table-secondary fw-bold">
+          <tr>
+            <td colspan="4" class="text-end pe-2">Group Total:</td>
+            <td class="text-end pe-2">{{ group.total_bn|floatformat:2 }}</td>
+            <td class="text-end pe-2">{{ group.total_bo|floatformat:2 }}</td>
+            <td class="text-end pe-2 text-primary">{{ group.total_return_bags|floatformat:0 }}</td>
+            <td></td>
+          </tr>
+        </tfoot>
+      </table>
+    </div>
+    {% endfor %}
     {% else %}
-      <p class="text-center mt-4 text-muted">No records found for selected filters.</p>
+    <p class="text-center mt-4 text-muted">No records found for selected filters.</p>
     {% endif %}
 
   </div>
 
   <!-- 📤 EXPORT OPTIONS -->
-    <div class="card-footer d-flex justify-content-between align-items-center d-print-none">
-      
-      <div class="d-flex gap-2 flex-wrap">
-        
-        <button class="btn btn-outline-secondary btn-sm" onclick="window.print()">
-          <i class="fas fa-print"></i> Print
-        </button>
+  <div class="card-footer d-flex justify-content-between align-items-center d-print-none">
 
-        <button class="btn btn-outline-success btn-sm" id="exportExcel">
-          <i class="fas fa-file-excel"></i> Excel
-        </button>
+    <div class="d-flex gap-2 flex-wrap">
 
-        <a id="exportPdf" class="btn btn-outline-danger btn-sm"
-          href="{% url 'sale_report_pdf' %}?{{ request.GET.urlencode }}"
-          target="_blank" rel="noopener">
-          <i class="fas fa-file-pdf"></i> PDF
-        </a>
+      <button class="btn btn-outline-secondary btn-sm" onclick="printReportPdf()">
+        <i class="fas fa-print"></i> Print
+      </button>
 
-        <a href="{% url 'dashboard' %}" 
-          class="btn btn-outline-secondary btn-sm">
-          Exit
-        </a>
+      <button class="btn btn-outline-success btn-sm" id="exportExcel">
+        <i class="fas fa-file-excel"></i> Excel
+      </button>
 
-      </div>
+      <a id="exportPdf" class="btn btn-outline-danger btn-sm"
+        href="{% url 'bardana_report_pdf' %}?{{ request.GET.urlencode|safe }}" target="_blank" rel="noopener">
+        <i class="fas fa-file-pdf"></i> PDF
+      </a>
 
-      <small class="text-muted">
-        Report generated on {{ now|date:"d M Y, h:i A" }}
-      </small>
+      <a href="{% url 'dashboard' %}" class="btn btn-outline-secondary btn-sm">
+        Exit
+      </a>
 
     </div>
 
-<!-- ✅ JS: Export Excel -->
-<script>
-document.getElementById("exportExcel").addEventListener("click", function () {
-  let table = document.querySelector("table");
-  if (!table) { alert("No data to export!"); return; }
-  let html = table.outerHTML.replace(/ /g, '%20');
-  let a = document.createElement('a');
-  a.href = 'data:application/vnd.ms-excel,' + html;
-  a.download = 'bardana_report.xls';
-  a.click();
-});
-</script>
-{% endblock %}
+    <small class="text-muted">
+      Report generated on {{ now|date:"d M Y, h:i A" }}
+    </small>
+
+  </div>
+
+  <iframe id="pdfPrintFrame" style="display:none;"></iframe>
+
+  <script>
+    function printReportPdf() {
+      const currentParams = new URLSearchParams(window.location.search);
+      const pdfUrl = "{% url 'bardana_report_pdf' %}?" + currentParams.toString();
+      const frame = document.getElementById('pdfPrintFrame');
+      if (frame) {
+        frame.src = pdfUrl;
+        frame.onload = function() {
+          try {
+            frame.contentWindow.focus();
+            frame.contentWindow.print();
+          } catch(e) {
+            window.open(pdfUrl, '_blank');
+          }
+        };
+      } else {
+        window.open(pdfUrl, '_blank');
+      }
+    }
+  </script>
+
+  <!-- ✅ JS: Export Excel -->
+  <script>
+    document.getElementById("exportExcel").addEventListener("click", function () {
+      let table = document.querySelector("table");
+      if (!table) { alert("No data to export!"); return; }
+      let html = table.outerHTML.replace(/ /g, '%20');
+      let a = document.createElement('a');
+      a.href = 'data:application/vnd.ms-excel,' + html;
+      a.download = 'bardana_report.xls';
+      a.click();
+    });
+  </script>
+  {% endblock %}

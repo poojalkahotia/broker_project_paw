@@ -12,7 +12,7 @@
   <div class="card-body">
 
     <!-- 🔍 FILTER BAR -->
-    <form method="get" class="row g-2 align-items-end sticky-top bg-white py-2 border-bottom mb-3" style="z-index:10;">
+    <form method="get" class="row g-2 align-items-end sticky-top bg-white py-2 border-bottom mb-3 d-print-none" style="z-index:10;">
 
       <div class="col-md-2 col-sm-6">
         <label class="form-label">Start Date</label>
@@ -72,14 +72,15 @@
     {% if report_data %}
       {% for group in report_data %}
         <div class="table-responsive mt-4">
-          <h6 class="bg-light p-2 border rounded">
-            <i class="fas fa-layer-group"></i> {{ group.group }}
-          </h6>
+          <div class="bg-light border-start border-4 border-primary p-2 mb-2 rounded shadow-sm d-flex justify-content-between align-items-center">
+            <span class="fw-bold text-dark"><i class="fas fa-calendar-alt text-primary me-2"></i>{{ group.group }}</span>
+          </div>
 
-          <table class="table table-sm table-bordered align-middle text-center">
-            <thead class="table-primary">
+          <table class="table table-sm table-bordered align-middle text-center mb-4">
+            <thead class="table-primary text-dark">
               <tr>
                 <th>Invoice No</th>
+                <th>S. No.</th>
                 <th>Invoice Date</th>
                 <th>Broker</th>
                 <th>Firm</th> 
@@ -95,11 +96,12 @@
 
             <tbody>
               {% for s in group.items %}
-              <tr>
-                <td>{{ s.invno }}</td>
+              <tr class="table-light border-top border-2 border-primary fw-semibold" style="background-color: #f0f4fc !important;">
+                <td><span class="badge bg-primary text-white fs-6">#{{ s.invno }}</span></td>
+                <td>{{ s.serial_no|default:"—" }}</td>
                 <td>{{ s.invdate|date:"d-m-Y" }}</td>
-                <td>{{ s.broker.brokername }}</td>
-                <td>
+                <td class="text-start ps-2">{{ s.broker.brokername }}</td>
+                <td class="text-start ps-2">
                   {% if s.firm %}
                       {{ s.firm.firmname }}
                   {% else %}
@@ -107,54 +109,56 @@
                   {% endif %}
                 </td>
 
-                <td>{{ s.totalamt|floatformat:2 }}</td>
-                <td>{{ s.batavamt|floatformat:2 }}</td>
-                <td>{{ s.dramt|floatformat:2 }}</td>
-                <td>{{ s.other|floatformat:2 }}</td>
-                <td>{{ s.total|floatformat:2 }}</td>
-                <td>{{ s.advance|floatformat:2 }}</td>
-                <td>{{ s.netamt|floatformat:2 }}</td>
+                <td class="text-end pe-2">{{ s.totalamt|floatformat:2 }}</td>
+                <td class="text-end pe-2">{{ s.batavamt|floatformat:2 }}</td>
+                <td class="text-end pe-2">{{ s.dramt|floatformat:2 }}</td>
+                <td class="text-end pe-2">{{ s.other|floatformat:2 }}</td>
+                <td class="text-end pe-2">{{ s.total|floatformat:2 }}</td>
+                <td class="text-end pe-2">{{ s.advance|floatformat:2 }}</td>
+                <td class="text-end pe-2 fw-bold text-primary">{{ s.netamt|floatformat:2 }}</td>
               </tr>
 
               <!-- Details with TBWt -->
               <tr>
-                <td colspan="10" class="p-0">
-                  <table class="table table-bordered table-sm mb-0">
-                    <thead class="table-light">
-                      <tr class="text-center">
-                        <th style="width:16%">Item</th>
-                        <th style="width:8%">Bora</th>
-                        <th style="width:8%">TBWt</th>
-                        <th style="width:8%">Qty</th>
-                        <th style="width:8%">Rate</th>
-                        <th style="width:10%">Amount</th>
-                        <th style="width:8%">PartyWt</th>
-                        <th style="width:8%">MillWt</th>
-                        <th style="width:8%">FrkWt</th>
-                        <th style="width:8%">DiffWt</th>
-                        <th style="width:8%">Lot No</th>
-                      </tr>
-                    </thead>
-                    <tbody>
-                      {% for d in s.details.all %}
-                      <tr class="text-center">
-                        <td class="text-start">{{ d.item.item_name }}</td>
-                        <td>{{ d.bora|floatformat:2 }}</td>
-                        <td>{{ d.tbwt|floatformat:2 }}</td>
-                        <td>{{ d.qty|floatformat:2 }}</td>
-                        <td>{{ d.rate|floatformat:2 }}</td>
-                        <td>{{ d.amount|floatformat:2 }}</td>
-                        <td>{{ d.partywt|floatformat:2 }}</td>
-                        <td>{{ d.millwt|floatformat:2 }}</td>
-                        <td>{{ d.frkwt|floatformat:2 }}</td>
-                        <td>{{ d.diffwt|floatformat:2 }}</td>
-                        <td>{{ d.lotno }}</td>
-                      </tr>
-                      {% empty %}
-                      <tr><td colspan="10" class="text-center text-muted">No items</td></tr>
-                      {% endfor %}
-                    </tbody>
-                  </table>
+                <td colspan="12" class="p-0 bg-white">
+                  <div class="ps-3 pe-2 py-2 bg-light bg-opacity-25">
+                    <table class="table table-bordered table-sm mb-0 shadow-sm bg-white" style="font-size: 8.5pt;">
+                      <thead class="table-secondary text-secondary">
+                        <tr class="text-center">
+                          <th style="width:16%">Item</th>
+                          <th style="width:8%">Bora</th>
+                          <th style="width:8%">TBWt</th>
+                          <th style="width:8%">Qty</th>
+                          <th style="width:8%">Rate</th>
+                          <th style="width:10%">Amount</th>
+                          <th style="width:8%">PartyWt</th>
+                          <th style="width:8%">MillWt</th>
+                          <th style="width:8%">FrkWt</th>
+                          <th style="width:8%">DiffWt</th>
+                          <th style="width:8%">Lot No</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {% for d in s.details.all %}
+                        <tr class="text-center">
+                          <td class="text-start ps-2">{{ d.item.item_name }}</td>
+                          <td class="text-end pe-2">{{ d.bora|floatformat:2 }}</td>
+                          <td class="text-end pe-2">{{ d.tbwt|floatformat:2 }}</td>
+                          <td class="text-end pe-2">{{ d.qty|floatformat:2 }}</td>
+                          <td class="text-end pe-2">{{ d.rate|floatformat:2 }}</td>
+                          <td class="text-end pe-2 fw-semibold">{{ d.amount|floatformat:2 }}</td>
+                          <td class="text-end pe-2">{{ d.partywt|floatformat:2 }}</td>
+                          <td class="text-end pe-2">{{ d.millwt|floatformat:2 }}</td>
+                          <td class="text-end pe-2">{{ d.frkwt|floatformat:2 }}</td>
+                          <td class="text-end pe-2">{{ d.diffwt|floatformat:2 }}</td>
+                          <td>{{ d.lotno }}</td>
+                        </tr>
+                        {% empty %}
+                        <tr><td colspan="11" class="text-center text-muted">No items</td></tr>
+                        {% endfor %}
+                      </tbody>
+                    </table>
+                  </div>
                 </td>
               </tr>
               {% endfor %}
@@ -163,26 +167,26 @@
             <!-- Group Totals -->
             <tfoot class="table-secondary fw-bold">
               <tr>
-                <td colspan="3" class="text-end">Group Totals:</td>
-                <td>{{ group.totals.total_totalamt|floatformat:2 }}</td>
-                <td>{{ group.totals.total_batavamt|floatformat:2 }}</td>
-                <td>{{ group.totals.total_dramt|floatformat:2 }}</td>
-                <td>{{ group.totals.total_other|floatformat:2 }}</td>
-                <td>{{ group.totals.total_total|floatformat:2 }}</td>
-                <td>{{ group.totals.total_advance|floatformat:2 }}</td>
-                <td>{{ group.totals.total_netamt|floatformat:2 }}</td>
+                <td colspan="5" class="text-end pe-2">Group Totals:</td>
+                <td class="text-end pe-2">{{ group.totals.total_totalamt|floatformat:2 }}</td>
+                <td class="text-end pe-2">{{ group.totals.total_batavamt|floatformat:2 }}</td>
+                <td class="text-end pe-2">{{ group.totals.total_dramt|floatformat:2 }}</td>
+                <td class="text-end pe-2">{{ group.totals.total_other|floatformat:2 }}</td>
+                <td class="text-end pe-2">{{ group.totals.total_total|floatformat:2 }}</td>
+                <td class="text-end pe-2">{{ group.totals.total_advance|floatformat:2 }}</td>
+                <td class="text-end pe-2 text-primary">{{ group.totals.total_netamt|floatformat:2 }}</td>
               </tr>
               {% if group.totals.total_tbwt %}
               <tr>
-                <td colspan="3" class="text-end">Group TBWt:</td>
-                <td colspan="7" class="text-start">{{ group.totals.total_tbwt|floatformat:2 }}</td>
+                <td colspan="5" class="text-end pe-2">Group TBWt:</td>
+                <td colspan="7" class="text-start ps-2">{{ group.totals.total_tbwt|floatformat:2 }}</td>
               </tr>
               {% endif %}
-+              {% if group.totals.total_frkwt %}
-+              <tr>
-+                <td colspan="3" class="text-end">Group FrkWt:</td>
-+                <td colspan="7" class="text-start">{{ group.totals.total_frkwt|floatformat:2 }}</td>
-+              </tr>
+              {% if group.totals.total_frkwt %}
+              <tr>
+                <td colspan="5" class="text-end pe-2">Group FrkWt:</td>
+                <td colspan="7" class="text-start ps-2">{{ group.totals.total_frkwt|floatformat:2 }}</td>
+              </tr>
               {% endif %}
             </tfoot>
           </table>
@@ -220,7 +224,7 @@
     
     <div class="d-flex gap-2 flex-wrap">
       
-      <button class="btn btn-outline-secondary btn-sm" onclick="window.print()">
+      <button class="btn btn-outline-secondary btn-sm" onclick="printReportPdf()">
         <i class="fas fa-print"></i> Print
       </button>
 
@@ -229,7 +233,7 @@
       </button>
 
       <a id="exportPdf" class="btn btn-outline-danger btn-sm"
-        href="{% url 'sale_report_pdf' %}?{{ request.GET.urlencode }}"
+        href="{% url 'sale_report_pdf' %}?{{ request.GET.urlencode|safe }}"
         target="_blank" rel="noopener">
         <i class="fas fa-file-pdf"></i> PDF
       </a>
@@ -246,6 +250,29 @@
     </small>
 
   </div>
+
+  <iframe id="pdfPrintFrame" style="display:none;"></iframe>
+
+  <script>
+    function printReportPdf() {
+      const currentParams = new URLSearchParams(window.location.search);
+      const pdfUrl = "{% url 'sale_report_pdf' %}?" + currentParams.toString();
+      const frame = document.getElementById('pdfPrintFrame');
+      if (frame) {
+        frame.src = pdfUrl;
+        frame.onload = function() {
+          try {
+            frame.contentWindow.focus();
+            frame.contentWindow.print();
+          } catch(e) {
+            window.open(pdfUrl, '_blank');
+          }
+        };
+      } else {
+        window.open(pdfUrl, '_blank');
+      }
+    }
+  </script>
 
 <!-- ✅ JS: Export Excel (exports the first/summary table on the page) -->
 <script>

@@ -38,6 +38,7 @@ urlpatterns = [
 
     path('sale/', views.sale_form, name='sale_form_new'),
     path('sale/<int:invno>/', views.sale_form, name='sale_form_update'),
+    path('sale/invoice/<int:invno>/pdf/', views.sale_invoice_pdf, name='sale_invoice_pdf'),
     path('sale/save/', views.save_sale, name='save_sale'),
     path('sale/update/<int:invno>/', views.update_sale, name='update_sale'),
     path('sale/delete/<int:invno>/', views.delete_sale, name='delete_sale'),
@@ -47,10 +48,12 @@ urlpatterns = [
     path('reports/sales/pdf/', views.sale_report_pdf, name='sale_report_pdf'),
 
     path("bardana-report/", views.bardana_report, name="bardana_report"),
+    path("bardana-report/pdf/", views.bardana_report_pdf, name="bardana_report_pdf"),
     
     # --- PURCHASE URLs ---
     path('purchase/', views.purchase_form, name='purchase_form_new'),
     path('purchase/<int:invno>/', views.purchase_form, name='purchase_form_update'),
+    path('purchase/invoice/<int:invno>/pdf/', views.purchase_invoice_pdf, name='purchase_invoice_pdf'),
     path('purchase/save/', views.save_purchase, name='save_purchase'),
     path('purchase/update/<int:invno>/', views.update_purchase, name='update_purchase'),
     path('purchase/delete/<int:invno>/', views.delete_purchase, name='delete_purchase'),
@@ -72,11 +75,25 @@ urlpatterns = [
     path('daily-page/pdf/', views.daily_page_pdf, name='daily_page_pdf'),
     
     # Accounts
-    path("account/all-party-balance/", views.AllPartyBalanceView.as_view(), name="all_party_balance"),
-    path("account/party-statement/", views.PartyStatementView.as_view(), name="party_statement"),
+    path("account/all-party-balance/", login_required(views.AllPartyBalanceView.as_view()), name="all_party_balance"),
+    path("account/party-statement/", login_required(views.PartyStatementView.as_view()), name="party_statement"),
 
-    path('account/broker-statement/', views.BrokerStatementView.as_view(), name='broker_statement'),
-    path('account/all-broker-balance/', views.AllBrokerBalanceView.as_view(), name='all_broker_balance'),
+    path('account/broker-statement/', login_required(views.BrokerStatementView.as_view()), name='broker_statement'),
+    path('account/broker-sauda-summary/', views.broker_sauda_summary, name='broker_sauda_summary'),
+    path('account/all-broker-balance/', login_required(views.AllBrokerBalanceView.as_view()), name='all_broker_balance'),
+
+    # Awak Book Register & Audit
+    path('awak-books/', views.awak_book_list_create, name='awak_books'),
+    path('awak-books/delete/<int:pk>/', views.awak_book_delete, name='awak_book_delete'),
+    path('awak-books/audit/', views.awak_audit_view, name='awak_audit'),
+
+    # Multi-Delivery Sauda Module
+    path('multi-delivery/', views.multi_delivery_list, name='multi_delivery_list'),
+    path('multi-delivery/create/', views.multi_delivery_create, name='multi_delivery_create'),
+    path('multi-delivery/suggest-no/', views.multi_delivery_suggest_no, name='multi_delivery_suggest_no'),
+    path('multi-delivery/<int:pk>/edit/', views.multi_delivery_edit, name='multi_delivery_edit'),
+    path('multi-delivery/<int:pk>/pdf/', views.multi_delivery_pdf, name='multi_delivery_pdf'),
+    path('multi-delivery/<int:pk>/delete/', views.multi_delivery_delete, name='multi_delivery_delete'),
 ]
 
 

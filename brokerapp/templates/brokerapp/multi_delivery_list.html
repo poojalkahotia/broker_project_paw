@@ -1,0 +1,138 @@
+{% extends 'brokerapp/base.html' %}
+{% load static %}
+
+{% block content %}
+<div class="container-fluid py-3">
+  <!-- Page Header -->
+  <div class="d-flex flex-wrap justify-content-between align-items-center mb-3 pb-2 border-bottom">
+    <div>
+      <h3 class="fw-bold mb-1"><i class="fa fa-truck-moving text-primary me-2"></i>Multi-Delivery Sauda Register</h3>
+      <p class="text-muted small mb-0">Record, track, and manage contracts fulfilled across multiple vehicle dispatches.</p>
+    </div>
+    <div class="mt-2 mt-md-0">
+      <a href="{% url 'multi_delivery_create' %}" class="btn btn-primary shadow-sm">
+        <i class="fa fa-plus me-1"></i>New Multi-Delivery Sauda
+      </a>
+    </div>
+  </div>
+
+  <!-- Filter Card -->
+  <div class="card shadow-sm border-0 mb-4 bg-light">
+    <div class="card-body py-3">
+      <form method="get" class="row g-2 align-items-end">
+        <div class="col-md-2 col-sm-6">
+          <label class="form-label small fw-bold text-muted mb-1">Sauda Type</label>
+          <select name="sauda_type" class="form-select form-select-sm">
+            <option value="">All Types</option>
+            <option value="SALE" {% if selected_type == 'SALE' %}selected{% endif %}>Sale</option>
+            <option value="PURCHASE" {% if selected_type == 'PURCHASE' %}selected{% endif %}>Purchase</option>
+          </select>
+        </div>
+        <div class="col-md-3 col-sm-6">
+          <label class="form-label small fw-bold text-muted mb-1">Party</label>
+          <select name="party" class="form-select form-select-sm">
+            <option value="all">All Parties</option>
+            {% for p in parties %}
+            <option value="{{ p.id }}" {% if selected_party == p.id|stringformat:"s" %}selected{% endif %}>{{ p.partyname }}</option>
+            {% endfor %}
+          </select>
+        </div>
+        <div class="col-md-3 col-sm-6">
+          <label class="form-label small fw-bold text-muted mb-1">Broker</label>
+          <select name="broker" class="form-select form-select-sm">
+            <option value="all">All Brokers</option>
+            {% for b in brokers %}
+            <option value="{{ b.id }}" {% if selected_broker == b.id|stringformat:"s" %}selected{% endif %}>{{ b.brokername }}</option>
+            {% endfor %}
+          </select>
+        </div>
+        <div class="col-md-2 col-sm-6">
+          <label class="form-label small fw-bold text-muted mb-1">From Date</label>
+          <input type="date" name="start_date" class="form-control form-control-sm" value="{{ start_date|default:'' }}">
+        </div>
+        <div class="col-md-2 col-sm-6">
+          <label class="form-label small fw-bold text-muted mb-1">To Date</label>
+          <input type="date" name="end_date" class="form-control form-control-sm" value="{{ end_date|default:'' }}">
+        </div>
+        <div class="col-12 text-end pt-2">
+          <a href="{% url 'multi_delivery_list' %}" class="btn btn-sm btn-outline-secondary me-2">Reset</a>
+          <button type="submit" class="btn btn-sm btn-primary px-4"><i class="fa fa-filter me-1"></i>Filter</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- Saudas List Card -->
+  <div class="card shadow-sm border-0">
+    <div class="card-body p-0">
+      <div class="table-responsive">
+        <table class="table table-hover align-middle mb-0">
+          <thead class="table-dark text-nowrap">
+            <tr>
+              <th class="ps-3">Sauda No</th>
+              <th>Date</th>
+              <th>Type</th>
+              <th>Party</th>
+              <th>Broker</th>
+              <th>Firm</th>
+              <th>Item</th>
+              <th class="text-center">Deliveries</th>
+              <th class="text-end">Total Bora</th>
+              <th class="text-end">Total Wt (Qtl)</th>
+              <th class="text-end">Rate (₹)</th>
+              <th class="text-end">Net Amt (₹)</th>
+              <th class="text-center pe-3">Actions</th>
+            </tr>
+          </thead>
+          <tbody>
+            {% for s in saudas %}
+            <tr>
+              <td class="ps-3 fw-bold text-primary">#{{ s.sauda_no }}</td>
+              <td>{{ s.sauda_date|date:"d-m-Y" }}</td>
+              <td>
+                {% if s.sauda_type == 'SALE' %}
+                <span class="badge bg-success">SALE</span>
+                {% else %}
+                <span class="badge bg-primary">PURCHASE</span>
+                {% endif %}
+              </td>
+              <td class="fw-semibold">{{ s.party.partyname }}</td>
+              <td>{{ s.broker.brokername }}</td>
+              <td><span class="badge bg-secondary">{{ s.firm.firm_name }}</span></td>
+              <td>{{ s.item.item_name|default:"-" }}</td>
+              <td class="text-center">
+                <span class="badge rounded-pill bg-light text-dark border">{{ s.deliveries.count }} Trucks</span>
+              </td>
+              <td class="text-end fw-semibold">{{ s.total_bora|floatformat:0 }}</td>
+              <td class="text-end fw-bold">{{ s.total_weight|floatformat:2 }}</td>
+              <td class="text-end">{{ s.rate|floatformat:2 }}</td>
+              <td class="text-end fw-bold text-success">{{ s.netamt|floatformat:2 }}</td>
+              <td class="text-center pe-3">
+                <div class="btn-group btn-group-sm">
+                  <a href="{% url 'multi_delivery_edit' s.id %}" class="btn btn-outline-primary" title="Edit Sauda">
+                    <i class="fa fa-edit"></i>
+                  </a>
+                  <a href="{% url 'multi_delivery_pdf' s.id %}" target="_blank" class="btn btn-outline-danger" title="Download PDF / Invoice">
+                    <i class="fa fa-file-pdf"></i>
+                  </a>
+                  <a href="{% url 'multi_delivery_delete' s.id %}" class="btn btn-outline-secondary text-danger" title="Delete Sauda" onclick="return confirm('Are you sure you want to delete Sauda #{{ s.sauda_no }}?');">
+                    <i class="fa fa-trash"></i>
+                  </a>
+                </div>
+              </td>
+            </tr>
+            {% empty %}
+            <tr>
+              <td colspan="13" class="text-center py-4 text-muted">
+                <i class="fa fa-folder-open fa-2x mb-2 d-block text-secondary"></i>
+                No Multi-Delivery Saudas found. Click "New Multi-Delivery Sauda" above to create one.
+              </td>
+            </tr>
+            {% endfor %}
+          </tbody>
+        </table>
+      </div>
+    </div>
+  </div>
+</div>
+{% endblock %}

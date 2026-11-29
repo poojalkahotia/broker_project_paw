@@ -7,13 +7,28 @@
     <meta name="viewport" content="width=device-width, initial-scale=1">
     <!-- Bootstrap -->
     <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/css/bootstrap.min.css" rel="stylesheet">
-    <!-- bootstrap icons (CDN) -->
+    <!-- Bootstrap Icons (CDN) -->
     <link href="https://cdn.jsdelivr.net/npm/bootstrap-icons@1.10.5/font/bootstrap-icons.css" rel="stylesheet">
+    <!-- Font Awesome (CDN) -->
+    <link href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.1/css/all.min.css" rel="stylesheet">
     <!-- Custom CSS -->
     <link href="{% static 'css/style.css' %}" rel="stylesheet">
+    <!-- jQuery & Select2 for searchable dropdowns -->
+    <link href="https://cdn.jsdelivr.net/npm/select2@4.1.0-rc.0/dist/css/select2.min.css" rel="stylesheet" />
+    <link href="https://cdn.jsdelivr.net/npm/select2-bootstrap-5-theme@1.3.0/dist/select2-bootstrap-5-theme.min.css" rel="stylesheet" />
+    <style>
+      .select2-container--bootstrap-5 .select2-selection {
+        font-size: 0.875rem;
+        min-height: calc(1.5em + 0.5rem + 2px);
+        padding: 0.25rem 0.5rem;
+      }
+      .select2-container {
+        width: 100% !important;
+      }
+    </style>
 </head>
 <body>
-<nav class="navbar navbar-expand-lg navbar-light navbar-custom shadow-sm">
+<nav class="navbar navbar-expand-lg navbar-light navbar-custom shadow-sm d-print-none">
     <div class="container-fluid">
         <a class="navbar-brand" href="{% url 'dashboard' %}">📊 Broker Dashboard</a>
 
@@ -33,6 +48,9 @@
                         <li><a class="dropdown-item" href="{% url 'broker' %}">Broker</a></li>
                         <li><a class="dropdown-item" href="{% url 'firm' %}">Firm</a></li>
                         <li><a class="dropdown-item" href="{% url 'item' %}">Item</a></li>
+                        <li><hr class="dropdown-divider"></li>
+                        <li><a class="dropdown-item" href="{% url 'awak_books' %}">Awak Book Register</a></li>
+                        <li><a class="dropdown-item" href="{% url 'awak_audit' %}">Awak Number Audit</a></li>
                     </ul>
                 </li>
 
@@ -41,6 +59,8 @@
                     <!--<a class="nav-link dropdown-toggle" href="#" role="button" data-bs-toggle="dropdown">Entry</a>-->
                     <a class="nav-link dropdown-toggle" href="#" id="menuEntry" role="button" data-bs-toggle="dropdown">Entry</a>
                     <ul class="dropdown-menu">
+                        <li><a class="dropdown-item" href="{% url 'daily_page' %}">Voucher Entry (Daily Khata)</a></li>
+                        <li><hr class="dropdown-divider"></li>
                         <li><a class="dropdown-item" href="{% url 'sale_form_new' %}">Sale</a></li>
                         <li><a class="dropdown-item" href="{% url 'purchase_form_new' %}">Purchase</a></li>
                         <li><a class="dropdown-item" href="{% url 'saledata' %}">Sale Data</a></li>
@@ -49,6 +69,8 @@
                          <li><hr class="dropdown-divider"></li>
                          <li><a class="dropdown-item" href="{% url 'sale_search' %}">Sale Search</a></li>
                          <li><a class="dropdown-item" href="{% url 'purchase_search' %}">Purchase Search</a></li>
+                         <li><hr class="dropdown-divider"></li>
+                         <li><a class="dropdown-item" href="{% url 'multi_delivery_list' %}"><i class="bi bi-truck me-1"></i> Multi-Delivery Sauda</a></li>
                     </ul>
                 </li>
 
@@ -57,7 +79,7 @@
                     <!--<a class="nav-link dropdown-toggle" href="#" role="button" data-bs-toggle="dropdown">Report</a>-->
                     <a class="nav-link dropdown-toggle" href="#" id="menuReport" role="button" data-bs-toggle="dropdown">Report</a>
                     <ul class="dropdown-menu">
-                        <li><a class="dropdown-item" href="{% url 'daily_page' %}">Daily Page</a></li>
+                        <li><a class="dropdown-item" href="{% url 'daily_page' %}">Voucher Entry (Daily Khata)</a></li>
                         <li><a class="dropdown-item" href="{% url 'sale_report' %}">Sale Report</a></li>
                         <li><a class="dropdown-item" href="{% url 'purchase_report' %}">Purchase Report</a></li>
                         <li><a class="dropdown-item" href="{% url 'bardana_report' %}">Bardana Report</a></li>
@@ -77,6 +99,7 @@
 
                         <li><a class="dropdown-item" href="{% url 'all_broker_balance' %}">All Broker Balance</a></li>
                         <li><a class="dropdown-item" href="{% url 'broker_statement' %}">Broker Statement</a></li>
+                        <li><a class="dropdown-item" href="{% url 'broker_sauda_summary' %}">Broker Sauda Summary</a></li>
                     </ul>
                 </li>
             </ul>
@@ -116,8 +139,16 @@
     <!-- Global Flash Messages -->
     {% if messages %}
         {% for message in messages %}
-            <div class="alert alert-{{ message.tags }} alert-dismissible fade show" role="alert">
-                {{ message }}
+            <div class="alert alert-{% if message.tags == 'error' %}danger{% else %}{{ message.tags }}{% endif %} alert-dismissible fade show shadow-sm border border-2 border-danger-subtle py-3 px-4 mb-3" role="alert" style="font-size: 1rem; border-left: 6px solid #dc3545 !important;">
+                <div class="d-flex align-items-center">
+                    <i class="bi {% if message.tags == 'error' %}bi-exclamation-triangle-fill text-danger fs-4 me-3{% elif message.tags == 'success' %}bi-check-circle-fill text-success fs-4 me-3{% else %}bi-info-circle-fill text-primary fs-4 me-3{% endif %}"></i>
+                    <div>
+                        <strong class="d-block {% if message.tags == 'error' %}text-danger{% elif message.tags == 'success' %}text-success{% else %}text-primary{% endif %}">
+                            {% if message.tags == 'error' %}Attention Required!{% elif message.tags == 'success' %}Success{% else %}Information{% endif %}
+                        </strong>
+                        <span class="fw-semibold text-dark">{{ message }}</span>
+                    </div>
+                </div>
                 <button type="button" class="btn-close" data-bs-dismiss="alert" aria-label="Close"></button>
             </div>
         {% endfor %}
@@ -127,6 +158,26 @@
 </div>
 
 <script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/js/bootstrap.bundle.min.js"></script>
+<script src="https://code.jquery.com/jquery-3.7.1.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/select2@4.1.0-rc.0/dist/js/select2.min.js"></script>
+<script>
+  $(document).ready(function() {
+    // Enable searchable Select2 on all party, broker, firm, and item dropdowns
+    function initSelect2() {
+      $('select#party, select#broker, select#firm, select#itemSelect, select#entity_party, select#entity_broker, select#broker-select, select#party-select, select#party-filter, select#firm-filter, select[name="party"], select[name="broker"], select[name="firm"], select[name="item"], select.searchable-select').each(function() {
+        if (!$(this).hasClass("select2-hidden-accessible")) {
+          $(this).select2({
+            theme: 'bootstrap-5',
+            placeholder: $(this).find('option:first').text() || 'Type to search...',
+            allowClear: false,
+            width: '100%'
+          });
+        }
+      });
+    }
+    initSelect2();
+  });
+</script>
 
 <!-- ===== single, final script: enter-capture + zero-clear (focuses Save if no next field) ===== -->
 <script>
@@ -302,6 +353,19 @@ document.addEventListener('keydown', function(e){
         }
     }
 
+});
+
+// Global UX Helper: Clear default 0 / 0.00 on focus for all numeric and text inputs across all forms
+document.addEventListener('focusin', function(e) {
+    const el = e.target;
+    if (el && (el.tagName === 'INPUT') && (el.type === 'number' || el.type === 'text')) {
+        if (!el.readOnly && !el.disabled) {
+            const val = (el.value || '').trim();
+            if (val === '0' || val === '0.0' || val === '0.00' || val === '0.000') {
+                el.value = '';
+            }
+        }
+    }
 });
 </script>
 

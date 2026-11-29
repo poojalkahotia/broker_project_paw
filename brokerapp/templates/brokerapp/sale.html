@@ -3,23 +3,24 @@
 
 {% block content %}
 <div class="container">
-    <h2 class="text-center mb-4">{% if sale %}Update Sale{% else %}New Sale{% endif %}</h2>
+    <h2 class="text-center mb-4">{% if is_edit %}Update Sale{% else %}New Sale{% endif %}</h2>
 
-    <form method="POST"
-        action="{% if sale %}{% url 'update_sale' sale.invno %}{% else %}{% url 'save_sale' %}{% endif %}">
+    <form id="saleForm" method="POST"
+        action="{% if is_edit %}{% url 'update_sale' sale.invno %}{% else %}{% url 'save_sale' %}{% endif %}">
         {% csrf_token %}
         <input type="hidden" name="next" value="{{ request.GET.next|default_if_none:'' }}">
         <!-- Hidden JSON -->
         <input type="hidden" name="items_json" id="itemsJson" value='{{ sale_items_json|default:"[]" }}'>
 
-        <!-- Invoice Row -->
+        <!-- Top Header Line 1: Invoice No | Invoice Date | Awak No | Vehicle No (plus Serial No) -->
         <div class="row g-2 align-items-center">
             <!-- Invoice No -->
             <div class="col-md-3">
                 <div class="d-flex align-items-center">
-                    <label class="form-label me-2 mb-0 nowrap-label" style="width: 90px;">Invoice No:</label>
-                    <input type="number" name="invno" class="form-control form-control-sm" style="width: 130px;"
-                        value="{{ sale.invno|default:next_invno }}" {% if sale %}readonly{% endif %} required>
+                    <label class="form-label me-2 mb-0 nowrap-label" style="width: 85px;">Invoice No:</label>
+                    <input type="number" name="invno" class="form-control form-control-sm flex-grow-1"
+                        value="{{ sale.invno|default:next_invno }}" {% if is_edit %}readonly{% endif %} required>
+                    <input type="hidden" name="serial_no" id="serial_no" value="{{ sale.serial_no|default:next_serial_no }}">
                 </div>
             </div>
 
@@ -27,7 +28,7 @@
             <div class="col-md-3">
                 <div class="d-flex align-items-center">
                     <label class="form-label me-2 mb-0 nowrap-label" style="width: 95px;">Invoice Date:</label>
-                    <input type="date" name="invdate" class="form-control form-control-sm" style="width: 140px;"
+                    <input type="date" name="invdate" class="form-control form-control-sm flex-grow-1"
                         value="{{ sale.invdate|date:'Y-m-d'|default:today_date }}" required>
                 </div>
             </div>
@@ -35,37 +36,35 @@
             <!-- Awak No -->
             <div class="col-md-3">
                 <div class="d-flex align-items-center">
-                    <label class="form-label me-2 mb-0 nowrap-label" style="width: 80px;">Awak No:</label>
-                    <input type="text" name="awakno" class="form-control form-control-sm" style="width: 140px;"
-                        value="{{ sale.awakno|default:'' }}">
+                    <label class="form-label me-2 mb-0 nowrap-label" style="width: 80px;">Awak No <span class="text-danger">*</span>:</label>
+                    <input type="text" name="awakno" id="awakno" class="form-control form-control-sm flex-grow-1 {% if error_field == 'awakno' %}is-invalid border-danger border-2{% endif %}" required
+                        placeholder="Enter Awak No" value="{{ sale.awakno|default:'' }}">
                 </div>
             </div>
 
             <!-- Vehicle No -->
             <div class="col-md-3">
                 <div class="d-flex align-items-center">
-                    <label class="form-label me-2 mb-0 nowrap-label" style="width: 90px;">Vehicle No:</label>
-                    <input type="text" name="vehicleno" class="form-control form-control-sm" style="width: 140px;"
+                    <label class="form-label me-2 mb-0 nowrap-label" style="width: 85px;">Vehicle No:</label>
+                    <input type="text" name="vehicleno" class="form-control form-control-sm flex-grow-1"
                         value="{{ sale.vehicleno|default:'' }}">
                 </div>
             </div>
         </div>
 
-
-        <!-- Party + Broker + Firm + Extra Section -->
-        <div class="row mt-3 align-items-center">
+        <!-- Top Header Line 2: Party | Broker | Firm (default SHYAM AGRO) | RST No -->
+        <div class="row g-2 align-items-center mt-2">
             <!-- Party -->
             <div class="col-md-3">
-                <div class="d-flex align-items-center mb-2">
-                    <label class="form-label me-2 mb-0 text-nowrap" style="width: 120px;">
+                <div class="d-flex align-items-center">
+                    <label class="form-label me-2 mb-0 text-nowrap" style="width: 85px;">
                         <a href="{% url 'party_create' %}?next=sale" title="Open Party (return to Sale after save)"
                             style="text-decoration:none; color:#0b3d91;">
                             Party <i class="bi bi-plus-circle"></i>
                         </a>:
                     </label>
 
-                    <select name="party" id="party" class="form-control form-control-sm flex-grow-1" 
-                        required>
+                    <select name="party" id="party" class="form-control form-control-sm flex-grow-1" required>
                         <option value="">Select Party</option>
                         {% for p in parties %}
                         {% if sale and sale.party.pk == p.pk %}
@@ -82,8 +81,8 @@
 
             <!-- Broker -->
             <div class="col-md-3">
-                <div class="d-flex align-items-center mb-2">
-                    <label class="form-label me-2 mb-0 text-nowrap" style="width: 120px;">
+                <div class="d-flex align-items-center">
+                    <label class="form-label me-2 mb-0 text-nowrap" style="width: 95px;">
                         <a href="{% url 'broker_create' %}?next=sale" title="Open Broker (return to Sale after save)"
                             style="text-decoration:none; color:#0b3d91;">
                             Broker <i class="bi bi-plus-circle"></i>
@@ -103,10 +102,10 @@
                 </div>
             </div>
 
-            <!-- Firm -->
+            <!-- Firm (default SHYAM AGRO) -->
             <div class="col-md-3">
-                <div class="d-flex align-items-center mb-2">
-                    <label class="form-label me-2 mb-0 text-nowrap" style="width: 120px;">
+                <div class="d-flex align-items-center">
+                    <label class="form-label me-2 mb-0 text-nowrap" style="width: 80px;">
                         <a href="{% url 'firm' %}?next=sale" title="Open Firm (return to Sale after save)"
                             style="text-decoration:none; color:#0b3d91;">
                             Firm <i class="bi bi-plus-circle"></i>
@@ -116,11 +115,9 @@
                     <select name="firm" id="firm" class="form-control form-control-sm flex-grow-1">
                         <option value="">Select Firm</option>
                         {% for f in firms %}
-                        <option value="{{ f.pk }}" {% if sale and sale.firm and sale.firm.pk == f.pk %}selected{% endif %}>
-    {{ f.firmname }}
-</option>
-
-
+                        <option value="{{ f.pk }}" {% if sale and sale.firm and sale.firm.pk == f.pk %}selected{% elif not sale and "SHYAM AGRO" in f.firmname|upper %}selected{% endif %}>
+                            {{ f.firmname }}
+                        </option>
                         {% endfor %}
                     </select>
                 </div>
@@ -128,312 +125,356 @@
 
             <!-- RST No -->
             <div class="col-md-3">
-                <div class="d-flex align-items-center mb-2">
-                    <label class="form-label me-2 mb-0 text-nowrap" style="width: 120px;">RST No:</label>
+                <div class="d-flex align-items-center">
+                    <label class="form-label me-2 mb-0 text-nowrap" style="width: 85px;">RST No:</label>
                     <input type="text" name="rst_no" id="rst_no" class="form-control form-control-sm flex-grow-1"
                         value="{{ sale.extra|default:'' }}">
+                    <!-- Email bill checkbox compact -->
+                    <div class="ms-2 d-flex align-items-center" title="Send Email">
+                        <input type="checkbox" name="send_email" id="send_email" class="form-check-input" disabled>
+                    </div>
                 </div>
             </div>
-
         </div>
-
-        <!-- Email Bill Checkbox row -->
-        <div class="row mt-2">
-            <div class="col-md-3 d-flex align-items-center">
-                <input type="checkbox" name="send_email" id="send_email" class="form-check-input me-2" disabled>
-                <label for="send_email" class="form-check-label">
-                    Email
-                </label>
-            </div>
-        </div>
-        <!-- ================== ITEM ENTRY ROW (Compact Version - FIXED) ================== -->
-        <h2 class="mt-4"></h2>
-        <div class="row g-1 align-items-end" style="flex-wrap: nowrap;">
-
-            <div class="col-md-2">
-                <label class="form-label mb-1 text-nowrap">
-                    <a href="{% url 'item_create' %}?next=sale" title="Open Item (return to Sale after save)"
-                        style="text-decoration:none; color:#0b3d91;">
-                        Item <i class="bi bi-plus-circle"></i>
-                    </a>
-                </label>
-                <select id="itemSelect" name="itemSelect" class="form-control form-control-sm">
-                    <option value="">Select Item</option>
-                    {% for it in items %}
-                    <option value="{{ it.pk }}">{{ it.item_name }}</option>
-                    {% endfor %}
-                </select>
-            </div>
-
-
-            <!-- Bora -->
-            <div class="col-md-auto" style="width:75px;">
-                <label class="form-label mb-1 text-nowrap">Bora</label>
-                <input type="number" id="bora" name="bora" class="form-control form-control-sm text-end" step="any">
-            </div>
-
-            <!-- BN -->
-            <div class="col-md-auto" style="width:70px;">
-                <label class="form-label mb-1">BN</label>
-                <input type="number" id="bn" name="bn" class="form-control form-control-sm text-end" step="any"
-                    oninput="computeQtyAndAmountAndUpdateUI()">
-            </div>
-
-            <!-- BN Wt -->
-            <div class="col-md-auto" style="width:60px;">
-                <label class="form-label mb-1">BNWt</label>
-                <input type="number" id="bnwt" name="bnwt" class="form-control form-control-sm text-end" step="any"
-                    oninput="computeQtyAndAmountAndUpdateUI()">
-            </div>
-
-            <!-- BO -->
-            <div class="col-md-auto" style="width:70px;">
-                <label class="form-label mb-1">BO</label>
-                <input type="number" id="bo" name="bo" class="form-control form-control-sm text-end" step="any"
-                    oninput="computeQtyAndAmountAndUpdateUI()">
-            </div>
-
-            <!-- BO Wt -->
-            <div class="col-md-auto" style="width:60px;">
-                <label class="form-label mb-1">BOWt</label>
-                <input type="number" id="bowt" name="bowt" class="form-control form-control-sm text-end" step="any"
-                    oninput="computeQtyAndAmountAndUpdateUI()">
-            </div>
-
-            <!-- TBWt (new, before PWt) -->
-            <div class="col-md-auto" style="width:60px;">
-                <label class="form-label mb-1">TBWt</label>
-                <input type="number" id="tbwt" name="tbwt" class="form-control form-control-sm text-end" step="any"
-                    readonly>
-            </div>
-
-            <!-- PWt -->
-            <div class="col-md-auto" style="width:60px;">
-                <label class="form-label mb-1">PWt</label>
-                <input type="number"
-                    id="partywt"
-                    name="partywt"
-                    class="form-control form-control-sm text-end"
-                    step="any"
-                    oninput="
-                        calcWeight({
-                            partyId:'partywt',
-                            millId:'millwt',
-                            frkId:'frkwt',
-                            diffId:'diffwt',
-                            mode:'sale'
-                        });
-                        computeQtyAndAmountAndUpdateUI();
-                    ">
-            </div>
-
-            <!-- MWt -->
-            <div class="col-md-auto" style="width:60px;">
-                <label class="form-label mb-1">MWt</label>
-                <input type="number"
-                    id="millwt"
-                    name="millwt"
-                    class="form-control form-control-sm text-end"
-                    step="any"
-                    oninput="
-                        calcWeight({
-                            partyId:'partywt',
-                            millId:'millwt',
-                            frkId:'frkwt',
-                            diffId:'diffwt',
-                            mode:'sale'
-                        });
-                        computeQtyAndAmountAndUpdateUI();
-                    ">
-            </div>
-
-            <!-- DWt -->
-            <div class="col-md-auto" style="width:60px;">
-                <label class="form-label mb-1">DWt</label>
-                <input type="number" id="diffwt" name="diffwt" class="form-control form-control-sm text-end" readonly>
-            </div>
-
-            <!-- FrkWt (new) -->
-            <div class="col-md-auto" style="width:60px;">
-                <label class="form-label mb-1">FrkWt</label>
-                <input type="number"
-                       id="frkwt"
-                       name="frkwt"
-           class="form-control form-control-sm text-end"
-           step="any"
-           value="{% if frkwt and frkwt|floatformat != '0.00' %}{{ frkwt }}{% endif %}"
-           oninput="computeQtyAndAmountAndUpdateUI()">
-</div>
-
-
-
-            <!-- Qty -->
-            <div class="col-md-auto" style="width:70px;">
-                <label class="form-label mb-1">Qty</label>
-                <input type="number" id="qty" name="qty" class="form-control form-control-sm text-end" readonly>
-            </div>
-
-            <!-- Rate -->
-            <div class="col-md-auto" style="width:70px;">
-                <label class="form-label mb-1">Rate</label>
-                <input type="number" id="rate" class="form-control form-control-sm text-end" step="any"
-                    oninput="computeQtyAndAmountAndUpdateUI()">
-            </div>
-
-            <!-- Amount -->
-            <div class="col-md-auto" style="width:80px;">
-                <label class="form-label mb-1">Amt</label>
-                <input type="number" id="lineAmount" class="form-control form-control-sm text-end" readonly>
-            </div>
-
-            <!-- Lot No -->
-            <div class="col-md-auto" style="width:80px;">
-                <label class="form-label mb-1">LotNo</label>
-                <!-- Enter on this will jump to Add button -->
-                <input type="text" id="lotno" name="lotno" class="form-control form-control-sm lotno" maxlength="50"
-                    data-next="#addItemBtn">
-            </div>
-
-            <!-- Add Button -->
-            <div class="col-md-auto" style="width:80px;">
-                <label class="form-label mb-1 text-white">.</label>
-                <button type="button" id="addItemBtn" class="btn btn-success btn-sm w-100">Add</button>
-            </div>
-
-        </div>
-
         <!-- ==================================================== -->
-        <!-- Items Table -->
-        <h3 class="mt-4"></h3>
-        <table class="table table-bordered mt-3 align-middle text-center">
-            <thead class="table-dark">
-                <tr>
-                    <th>Item</th>
-                    <th>Bora</th>
+        <!-- Items Table with Inline Entry in Header -->
+        <div class="table-responsive mt-3 shadow-sm rounded border">
+            <table class="table table-bordered mb-0 align-middle text-center" id="itemsTable">
+                <thead class="table-dark" style="background-color: #0b3d91;">
+                    <tr>
+                        <th style="min-width: 220px; text-align: left;">
+                            <div class="d-flex justify-content-between align-items-center">
+                                <span>
+                                    <a href="{% url 'item_create' %}?next=sale" title="Open Item" class="text-white text-decoration-none">
+                                        Item <i class="bi bi-plus-circle text-info"></i>
+                                    </a>
+                                </span>
+                                <a href="javascript:void(0)" id="toggleMinWtCalcBtn" class="text-warning small text-decoration-none" style="font-size: 0.76rem;" title="Click to use Minimum Wt & Bora Wt calculation">
+                                    [+ Min Wt / Tare]
+                                </a>
+                            </div>
+                            <div class="mt-1">
+                                <select id="itemSelect" name="itemSelect" class="form-select form-select-sm" onchange="onItemSelectionChange()">
+                                    <option value="">Select Item</option>
+                                    {% for it in items %}
+                                    <option value="{{ it.pk }}">{{ it.item_name }}</option>
+                                    {% endfor %}
+                                </select>
+                            </div>
+                        </th>
+                        <th class="col-lot" id="lotno_col" style="display:none; min-width: 110px;">
+                            <div>Lot No</div>
+                            <div class="mt-1">
+                                <input type="text" id="lotno" name="lotno" class="form-control form-control-sm lotno" maxlength="50" placeholder="Lot No">
+                            </div>
+                        </th>
+                        <th style="min-width: 90px;">
+                            <div>Bora</div>
+                            <div class="mt-1">
+                                <input type="number" id="bora" name="bora" class="form-control form-control-sm text-end fw-semibold" step="any" oninput="onBoraInput()" placeholder="0">
+                            </div>
+                        </th>
+                        <th class="col-bora-rate" style="display:none; min-width: 90px;">B.Rate</th>
+                        <th class="col-bora-amt" style="display:none; min-width: 90px;">B.Amt</th>
+                        <th class="col-minwt" style="display:none; min-width: 100px;">Min Wt</th>
+                        <th class="col-tbwt" style="display:none; min-width: 90px;">TBwt</th>
+                        <th style="min-width: 110px;">
+                            <div>Net Wt</div>
+                            <div class="mt-1">
+                                <input type="number" id="qty" name="qty" class="form-control form-control-sm text-end fw-bold text-success" step="any" oninput="onDirectNetWeightInput()" placeholder="0.00">
+                            </div>
+                        </th>
+                        <th style="min-width: 100px;">
+                            <div>Rate</div>
+                            <div class="mt-1">
+                                <input type="number" id="rate" name="rate" class="form-control form-control-sm text-end fw-semibold" step="any" oninput="onRateInput()" placeholder="0.00">
+                            </div>
+                        </th>
+                        <th style="min-width: 120px;">
+                            <div>Amount</div>
+                            <div class="mt-1">
+                                <input type="number" id="lineAmount" name="lineAmount" class="form-control form-control-sm text-end fw-bold" step="any" oninput="onAmountInput()" placeholder="0.00">
+                            </div>
+                        </th>
+                    </tr>
+                </thead>
+                <tbody id="addedItemsTableBody"></tbody>
+            </table>
+        </div>
 
-                    <!-- Hidden columns to keep alignment -->
-                    <th style="display:none;">BN</th>
-                    <th style="display:none;">BNWt</th>
-                    <th style="display:none;">BO</th>
-                    <th style="display:none;">BOWt</th>
-                    <th>TBwt</th>
-                    <th>Qty</th>
-                    <th>FrkWt</th>
-                    <th>Rate</th>
-                    <th>Amount</th>
-                    <th>PartyWt</th>
-                    <th>MillWt</th>
-                    <th>DiffWt</th>
-                    <th>Lot No</th>
-                    <th style="width:120px;">Action</th>
-                </tr>
-            </thead>
-            <tbody id="addedItemsTableBody"></tbody>
-        </table>
+        <!-- Optional Min Wt / Tare Calculation Sub-row (when DHAN or Min Wt toggled) -->
+        <div class="p-2 my-2 bg-light rounded border" id="dhan_calc_row" style="display:none;">
+            <div class="row g-2 align-items-end">
+                <div class="col-md-4">
+                    <label class="form-label mb-1 small fw-semibold">Minimum Wt (Min Wt)</label>
+                    <input type="number" id="partywt" name="partywt" class="form-control form-control-sm text-end fw-semibold" step="any"
+                        oninput="calcWeight({partyId:'partywt',millId:'millwt',diffId:'diffwt',mode:'sale'}); onMinWtCalculation();" placeholder="0.00">
+                </div>
+                <div class="col-md-4">
+                    <label class="form-label mb-1 small fw-semibold text-nowrap">Bora Wt (Tare)</label>
+                    <input type="number" id="row2_borawt" class="form-control form-control-sm text-end fw-semibold text-danger" readonly placeholder="0.00">
+                </div>
+                <div class="col-md-4">
+                    <label class="form-label mb-1 small fw-semibold text-nowrap">Calculated Net Wt (Min Wt - Bora Wt)</label>
+                    <input type="number" id="row2_netwt" class="form-control form-control-sm text-end fw-bold text-success" readonly placeholder="0.00">
+                </div>
+                <!-- Hidden inputs to preserve backend/JS calculation dependencies -->
+                <input type="hidden" id="millwt" name="millwt" value="">
+                <input type="hidden" id="diffwt" name="diffwt" value="0.00">
+            </div>
+        </div>
+
+        <!-- Hidden inputs to preserve backend data contracts for individual item if needed -->
+        <input type="hidden" id="bora_amt" name="bora_amt" value="0">
+        <input type="hidden" id="frkwt" name="frkwt" value="0">
 
 
-        <!-- New Summary -->
-        <div class="row mt-3">
-            <!-- LEFT SIDE -->
-            <div class="col-md-6">
-                <div class="d-flex align-items-center mb-2">
-                    <label for="remark" class="form-label me-2 mb-0" style="width: 100px;">Remark:</label>
-                    <input type="text" id="remark" name="remark" class="form-control form-control-sm flex-grow-1"
-                        value="{{ sale.remark|default:'' }}">
+        <!-- New Summary: Bifurcated by a Broad Black Vertical Line -->
+        <div class="row mt-3 border rounded p-2 bg-light g-3">
+            <!-- LEFT HALF: Bora Breakdown & Remark -->
+            <div class="col-md-6 border-end border-3 border-dark pe-3">
+                <div class="card mb-3 p-2 shadow-sm bg-white border" id="bora_breakdown_card" style="display:none;">
+                    <div class="d-flex justify-content-between align-items-center border-bottom pb-1 mb-2">
+                        <span class="fw-bold text-primary small">Bora Breakdown</span>
+                        <div class="d-flex align-items-center gap-2">
+                            <span class="small fw-semibold text-muted">Bora:</span>
+                            <input type="number" id="row3_bora" class="form-control form-control-sm text-end fw-bold" style="width:70px;" readonly placeholder="0">
+                            <select id="bora_type" name="bora_type" class="form-select form-select-sm fw-semibold" style="width:130px;" onchange="toggleBoraFields()">
+                                <option value="RETURN">Return</option>
+                                <option value="PURCHASE">Buy (Purchase)</option>
+                            </select>
+                        </div>
+                    </div>
+
+                    <!-- Return Mode Details -->
+                    <div id="row3_return_fields">
+                        <div class="row g-2 align-items-center mb-1">
+                            <div class="col-6">
+                                <div class="input-group input-group-sm">
+                                    <span class="input-group-text">New</span>
+                                    <input type="number" id="bn" name="bn" class="form-control text-end" step="any" oninput="onBnInput()" placeholder="0">
+                                    <span class="input-group-text">Wt</span>
+                                    <input type="number" id="bnwt" name="bnwt" class="form-control text-end" step="any" oninput="computeQtyAndAmountAndUpdateUI()" value="0" placeholder="0">
+                                </div>
+                            </div>
+                            <div class="col-6">
+                                <div class="input-group input-group-sm">
+                                    <span class="input-group-text">Old</span>
+                                    <input type="number" id="bo" name="bo" class="form-control text-end" step="any" oninput="computeQtyAndAmountAndUpdateUI()" placeholder="0">
+                                    <span class="input-group-text">Wt</span>
+                                    <input type="number" id="bowt" name="bowt" class="form-control text-end" step="any" oninput="computeQtyAndAmountAndUpdateUI()" value="0" placeholder="0">
+                                </div>
+                            </div>
+                        </div>
+                        <div class="d-flex justify-content-end align-items-center mt-1">
+                            <span class="small fw-bold text-muted me-2">Total Bora Wt:</span>
+                            <input type="number" id="tbwt_return_display" class="form-control form-control-sm text-end fw-semibold text-danger" style="width:110px;" readonly placeholder="0.00">
+                        </div>
+                    </div>
+
+                    <!-- Purchase Mode Details -->
+                    <div id="row3_purchase_fields" style="display:none;">
+                        <!-- Bora Unit Weight input row -->
+                        <div class="row g-2 align-items-center mb-2 pb-1 border-bottom">
+                            <div class="col-12">
+                                <div class="input-group input-group-sm">
+                                    <span class="input-group-text fw-semibold bg-light text-primary" style="width:110px;">Bora Wt / Unit</span>
+                                    <input type="number" id="bora_wt_per_unit" step="0.01" class="form-control text-end fw-bold" placeholder="e.g. 0.58" oninput="calcBoraBreakdown()">
+                                    <span class="input-group-text bg-light text-muted">Qtl/Bora</span>
+                                </div>
+                            </div>
+                        </div>
+                        <!-- New Bora row -->
+                        <div class="row g-2 align-items-center mb-1">
+                            <div class="col-12">
+                                <div class="input-group input-group-sm">
+                                    <span class="input-group-text" style="width:55px;">New</span>
+                                    <input type="number" id="bn_display" class="form-control text-end" placeholder="Qty" readonly>
+                                    <span class="input-group-text">Rate</span>
+                                    <input type="number" id="bn_rate" class="form-control text-end" step="any" value="0" oninput="calcBoraBreakdown()" placeholder="0.00">
+                                    <span class="input-group-text">Amt</span>
+                                    <input type="number" id="bn_amt" class="form-control text-end" readonly value="0.00">
+                                </div>
+                            </div>
+                        </div>
+                        <!-- Old Bora row -->
+                        <div class="row g-2 align-items-center mb-1">
+                            <div class="col-12">
+                                <div class="input-group input-group-sm">
+                                    <span class="input-group-text" style="width:55px;">Old</span>
+                                    <input type="number" id="bo_display" class="form-control text-end" placeholder="Qty" readonly>
+                                    <span class="input-group-text">Rate</span>
+                                    <input type="number" id="bo_rate" class="form-control text-end" step="any" value="0" oninput="calcBoraBreakdown()" placeholder="0.00">
+                                    <span class="input-group-text">Amt</span>
+                                    <input type="number" id="bo_amt" class="form-control text-end" readonly value="0.00">
+                                </div>
+                            </div>
+                        </div>
+                        <!-- Totals for Purchase Bora -->
+                        <div class="row g-2 align-items-center mt-1">
+                            <div class="col-6">
+                                <div class="d-flex align-items-center">
+                                    <span class="small fw-bold text-muted me-1 text-nowrap">Total Wt:</span>
+                                    <input type="number" id="tbwt" name="tbwt" class="form-control form-control-sm text-end fw-semibold text-danger" readonly placeholder="0.00">
+                                </div>
+                            </div>
+                            <div class="col-6">
+                                <div class="d-flex align-items-center">
+                                    <span class="small fw-bold text-primary me-1 text-nowrap">Total Amt:</span>
+                                    <input type="number" id="total_bora_calc_amt" class="form-control form-control-sm text-end fw-bold text-primary" readonly value="0.00">
+                                </div>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+
+                <!-- Action & Remark Card: Action on Top Right, Remark Below -->
+                <div class="card p-2 shadow-sm bg-white border">
+                    <!-- Action Bar Header -->
+                    <div class="d-flex justify-content-between align-items-center pb-2 mb-2 border-bottom">
+                        <span class="fw-bold text-dark small">Action</span>
+                        <div class="d-flex gap-1" id="action_buttons_container">
+                            <button type="button" id="addItemBtn" class="btn btn-success btn-sm px-3 py-1 fw-bold" style="display:none;">
+                                <i class="bi bi-plus-lg me-1"></i> Add
+                            </button>
+                            <button type="button" id="updateItemBtn" class="btn btn-warning btn-sm px-3 py-1 fw-bold" style="display:none;">
+                                <i class="bi bi-check-lg me-1"></i> Update
+                            </button>
+                            <button type="button" id="removeItemBtn" class="btn btn-danger btn-sm px-3 py-1 fw-bold" style="display:none;">
+                                <i class="bi bi-trash me-1"></i> Remove
+                            </button>
+                            <button type="button" id="cancelEditBtn" class="btn btn-outline-secondary btn-sm px-2 py-1" style="display:none;" title="Cancel editing">
+                                Cancel
+                            </button>
+                        </div>
+                    </div>
+                    <!-- Remark Input Area -->
+                    <div>
+                        <label for="remark" class="form-label mb-1 small fw-bold text-muted">Remark</label>
+                        <textarea id="remark" name="remark" class="form-control form-control-sm" rows="2"
+                            placeholder="Enter invoice remark / details">{{ sale.remark|default:'' }}</textarea>
+                    </div>
                 </div>
             </div>
 
-            <!-- RIGHT SIDE -->
-            <div class="col-md-6">
-                <!-- Total Amount -->
-                <div class="d-flex align-items-center justify-content-end mb-2">
-                    <label for="totalamt" class="form-label me-2 mb-0">Total Amount:</label>
-                    <input type="number" id="totalamt" name="totalamt" class="form-control text-end w-50" readonly
-                        value="{{ sale.totalamt|default_if_none:'' }}">
-                </div>
+            <!-- RIGHT HALF: Summary Totals with Uniform Left-Aligned Labels -->
+            <div class="col-md-6 ps-3">
+                <div class="card p-3 shadow-sm bg-white border">
+                    <style>
+                        .summary-label { width: 130px; min-width: 130px; text-align: left; }
+                        .summary-field-left { width: 110px; min-width: 110px; }
+                        .summary-field-right { width: 140px; min-width: 140px; }
+                    </style>
 
-                <!-- Batav -->
-                <div class="d-flex align-items-center justify-content-end mb-2">
-                    <label class="form-label me-2 mb-0">Batav:</label>
-
-                    <input type="number" step="any" id="batavpercent" name="batavpercent"
-                        class="form-control text-end w-25 me-2"
-                        value="{{ sale.batavpercent|default_if_none:'' }}">
-
-                    <input type="number" step="any" id="batavamt" name="batavamt"
-                        class="form-control text-end w-25 me-2"
-                        readonly value="{{ sale.batavamt|default_if_none:'' }}">
-
-                    
-                </div>
-
-                <!-- Dalali -->
-                <div class="d-flex align-items-center justify-content-end mb-2">
-                    <label class="form-label me-2 mb-0">Dalali:</label>
-
-                    <input type="number" step="any" id="dr" name="dr"
-                        class="form-control text-end w-25 me-2"
-                        value="{{ sale.dr|default_if_none:'' }}">
-
-                    <input type="number" step="any" id="dramt" name="dramt"
-                        class="form-control text-end w-25 me-2"
-                        readonly value="{{ sale.dramt|default_if_none:'' }}">
-
-                   
-                </div>
-
-
-                <!-- QI per-lot (user enters per-lot value) -->
-
-                <div class="d-flex align-items-center justify-content-end mb-2">
-                    <label class="form-label me-2 mb-0">QI per Lot:</label>
-                    <input type="number" step="any" id="qi_per" name="qi_per" class="form-control text-end w-25 me-2"
-                        value="0.00">
-
-                    <input type="number" step="any" id="qi_total" name="qi" class="form-control text-end w-25" readonly
-                        value="{{ sale.qi|default:'0.00' }}">
-                </div>
-
-
-                <!-- Other -->
-                <div class="d-flex align-items-center justify-content-end mb-2">
-                    <label for="other" class="form-label me-2 mb-0">Other:</label>
-                    <div class="input-group w-50">
-                        <select name="other_sign" id="other_sign" class="form-select form-select-sm" style="max-width: 60px;">
-                            <option value="-" {% if sale and sale.other_sign == '-' %}selected{% elif not sale %}selected{% endif %}>-</option>
-                            <option value="+" {% if sale and sale.other_sign == '+' %}selected{% endif %}>+</option>
-                        </select>
-                        <input type="number" step="any" id="other" name="other" class="form-control form-control-sm text-end"
-                            value="{{ sale.other|default_if_none:'' }}">
+                    <!-- Total Amount -->
+                    <div class="d-flex justify-content-between align-items-center mb-2">
+                        <span class="fw-semibold text-secondary summary-label">Total Amount:</span>
+                        <div class="d-flex justify-content-end align-items-center flex-grow-1 gap-2">
+                            <div class="summary-field-left"></div>
+                            <input type="number" id="totalamt" name="totalamt" class="form-control form-control-sm text-end summary-field-right" readonly
+                                value="{{ sale.totalamt|default_if_none:'' }}">
+                        </div>
                     </div>
-                </div>
 
-                <!-- Total -->
-                <div class="d-flex align-items-center justify-content-end mb-2">
-                    <label for="total" class="form-label me-2 mb-0">Total:</label>
-                    <input type="number" id="total" name="total" class="form-control text-end w-50" readonly
-                        value="{{ sale.total|default_if_none:'' }}">
-                </div>
-
-                <!-- Advance -->
-                <div class="d-flex align-items-center justify-content-end mb-2">
-                    <label for="advance" class="form-label me-2 mb-0">Advance:</label>
-                    <div class="input-group w-50">
-                        <select name="advance_sign" id="advance_sign" class="form-select form-select-sm" style="max-width: 60px;">
-                            <option value="-" {% if sale and sale.advance_sign == '-' %}selected{% elif not sale %}selected{% endif %}>-</option>
-                            <option value="+" {% if sale and sale.advance_sign == '+' %}selected{% endif %}>+</option>
-                        </select>
-                        <input type="number" step="any" id="advance" name="advance" class="form-control form-control-sm text-end"
-                            value="{{ sale.advance|default_if_none:'' }}">
+                    <!-- Batav -->
+                    <div class="d-flex justify-content-between align-items-center mb-2">
+                        <span class="fw-semibold text-secondary summary-label">Batav:</span>
+                        <div class="d-flex justify-content-end align-items-center flex-grow-1 gap-2">
+                            <div class="input-group input-group-sm summary-field-left">
+                                <input type="number" step="any" id="batavpercent" name="batavpercent"
+                                    class="form-control text-end" value="{{ sale.batavpercent|default_if_none:'' }}" placeholder="0">
+                                <span class="input-group-text">%</span>
+                            </div>
+                            <input type="number" step="any" id="batavamt" name="batavamt"
+                                class="form-control form-control-sm text-end summary-field-right" readonly value="{{ sale.batavamt|default_if_none:'' }}">
+                        </div>
                     </div>
-                </div>
 
-                <!-- Net Amount -->
-                <div class="d-flex align-items-center justify-content-end">
-                    <label for="netamt" class="form-label me-2 mb-0">Net Amount:</label>
-                    <input type="number" id="netamt" name="netamt"
-                        class="form-control text-end w-50 fw-bold text-success" readonly
-                        value="{{ sale.netamt|default_if_none:'' }}">
+                    <!-- Bora Amount -->
+                    <div class="d-flex justify-content-between align-items-center mb-2">
+                        <span class="fw-semibold text-secondary summary-label">Bora Amount:</span>
+                        <div class="d-flex justify-content-end align-items-center flex-grow-1 gap-2">
+                            <span id="bora_breakdown_text" class="text-muted small text-end summary-field-left" style="font-size: 0.85rem;"></span>
+                            <input type="number" step="any" id="summary_bora_amt" name="bora_amt"
+                                class="form-control form-control-sm text-end summary-field-right" readonly value="{{ sale.bora_amt|default:'0.00' }}">
+                        </div>
+                    </div>
+
+                    <!-- Dalali -->
+                    <div class="d-flex justify-content-between align-items-center mb-2">
+                        <span class="fw-semibold text-secondary summary-label">Dalali:</span>
+                        <div class="d-flex justify-content-end align-items-center flex-grow-1 gap-2">
+                            <div class="input-group input-group-sm summary-field-left">
+                                <span class="input-group-text">Dr</span>
+                                <input type="number" step="any" id="dr" name="dr" class="form-control text-end"
+                                    value="{{ sale.dr|default_if_none:'' }}" placeholder="0.00">
+                            </div>
+                            <input type="number" step="any" id="dramt" name="dramt" class="form-control form-control-sm text-end summary-field-right"
+                                readonly value="{{ sale.dramt|default_if_none:'' }}">
+                        </div>
+                    </div>
+
+                    <!-- Per Lot Expenses -->
+                    <div class="d-flex justify-content-between align-items-center mb-2">
+                        <span class="fw-semibold text-secondary summary-label">Per Lot Expenses:</span>
+                        <div class="d-flex justify-content-end align-items-center flex-grow-1 gap-2">
+                            <input type="number" step="any" id="qi_per" name="qi_per" class="form-control form-control-sm text-end summary-field-left"
+                                value="0.00" placeholder="Per Lot">
+                            <input type="number" step="any" id="qi_total" name="qi" class="form-control form-control-sm text-end summary-field-right" readonly
+                                value="{{ sale.qi|default:'0.00' }}">
+                        </div>
+                    </div>
+
+                    <!-- Other -->
+                    <div class="d-flex justify-content-between align-items-center mb-2">
+                        <span class="fw-semibold text-secondary summary-label">Other:</span>
+                        <div class="d-flex justify-content-end align-items-center flex-grow-1 gap-2">
+                            <div class="summary-field-left">
+                                <select name="other_sign" id="other_sign" class="form-select form-select-sm w-100">
+                                    <option value="-" {% if sale and sale.other_sign == '-' %}selected{% elif not sale %}selected{% endif %}>-</option>
+                                    <option value="+" {% if sale and sale.other_sign == '+' %}selected{% endif %}>+</option>
+                                </select>
+                            </div>
+                            <input type="number" step="any" id="other" name="other"
+                                class="form-control form-control-sm text-end summary-field-right" value="{{ sale.other|default_if_none:'' }}" placeholder="0.00">
+                        </div>
+                    </div>
+
+                    <!-- Total -->
+                    <div class="d-flex justify-content-between align-items-center mb-2">
+                        <span class="fw-semibold text-secondary summary-label">Total:</span>
+                        <div class="d-flex justify-content-end align-items-center flex-grow-1 gap-2">
+                            <div class="summary-field-left"></div>
+                            <input type="number" id="total" name="total" class="form-control form-control-sm text-end summary-field-right fw-semibold" readonly
+                                value="{{ sale.total|default_if_none:'' }}">
+                        </div>
+                    </div>
+
+                    <!-- Advance -->
+                    <div class="d-flex justify-content-between align-items-center mb-2">
+                        <span class="fw-semibold text-secondary summary-label">Advance:</span>
+                        <div class="d-flex justify-content-end align-items-center flex-grow-1 gap-2">
+                            <div class="summary-field-left">
+                                <select name="advance_sign" id="advance_sign" class="form-select form-select-sm w-100">
+                                    <option value="-" {% if sale and sale.advance_sign == '-' %}selected{% elif not sale %}selected{% endif %}>-</option>
+                                    <option value="+" {% if sale and sale.advance_sign == '+' %}selected{% endif %}>+</option>
+                                </select>
+                            </div>
+                            <input type="number" step="any" id="advance" name="advance"
+                                class="form-control form-control-sm text-end summary-field-right" value="{{ sale.advance|default_if_none:'' }}" placeholder="0.00">
+                        </div>
+                    </div>
+
+                    <!-- Net Amount -->
+                    <div class="d-flex justify-content-between align-items-center pt-2 border-top">
+                        <span class="fw-bold text-dark summary-label">Net Amount:</span>
+                        <div class="d-flex justify-content-end align-items-center flex-grow-1 gap-2">
+                            <div class="summary-field-left"></div>
+                            <input type="number" id="netamt" name="netamt"
+                                class="form-control form-control-sm text-end summary-field-right fw-bold text-success fs-6" readonly
+                                value="{{ sale.netamt|default_if_none:'' }}">
+                        </div>
+                    </div>
                 </div>
             </div>
         </div>
@@ -441,8 +482,18 @@
         <!-- Buttons -->
         <div class="text-center mt-4">
             <button type="submit" class="btn btn-primary">Save</button>
-            <a href="{% if request.GET.next %}{{ request.GET.next }}{% else %}{% url 'saledata' %}{% endif %}" class="btn btn-secondary">Cancel</a>
-            <a href="{% if request.GET.next %}{{ request.GET.next }}{% else %}{% url 'dashboard' %}{% endif %}" class="btn btn-secondary">Exit</a>
+            {% if is_edit %}
+            <a href="{% url 'sale_invoice_pdf' sale.invno %}" target="_blank" class="btn btn-info text-white">
+                <i class="fas fa-print"></i> Print Invoice
+            </a>
+            <button type="button" class="btn btn-outline-secondary" onclick="window.print();">
+                <i class="fas fa-desktop"></i> Browser Print
+            </button>
+            {% endif %}
+            <a href="{% if request.GET.next %}{{ request.GET.next }}{% else %}{% url 'saledata' %}{% endif %}"
+                class="btn btn-secondary">Cancel</a>
+            <a href="{% if request.GET.next %}{{ request.GET.next }}{% else %}{% url 'dashboard' %}{% endif %}"
+                class="btn btn-secondary">Exit</a>
         </div>
     </form>
 </div>
@@ -456,23 +507,73 @@
         const v = parseFloat(el.value);
         return isNaN(v) ? 0 : v;
     }
-   
-    
-    
+
+
+
 
 
     // Auto-bind (safe)
     document.addEventListener('DOMContentLoaded', function () {
+        const saleForm = document.getElementById('saleForm');
+        if (saleForm) {
+            saleForm.addEventListener('submit', function (e) {
+                // Client-side guard: Awak No is mandatory
+                const awakInput = document.getElementById('awakno') || document.querySelector('input[name="awakno"]');
+                if (!awakInput || !awakInput.value.trim()) {
+                    e.preventDefault();
+                    alert("Awak Number is not filled! Please enter Awak Number.");
+                    if (awakInput) awakInput.focus();
+                    return false;
+                }
+
+                // Auto-harvest active row if data is present but not yet added (TASK-45)
+                const activeItemSel = document.getElementById('itemSelect');
+                const activeBora = getFloat('bora');
+                const activeQty = getFloat('qty');
+                const activeRate = getFloat('rate');
+                const activeItemVal = activeItemSel ? (activeItemSel.value || '') : '';
+                if (activeItemVal && (activeBora > 0 || activeQty > 0 || activeRate > 0)) {
+                    saveCurrentItem(); // triggers same logic as Add button click
+                }
+
+                // Client-side guard: Ensure at least one item is added before submitting to prevent form refresh
+                if (!itemsArray || itemsArray.length === 0) {
+                    e.preventDefault();
+                    alert("Please add at least one item to the list before saving!");
+                    const itemSel = document.getElementById('itemSelect');
+                    if (itemSel) itemSel.focus();
+                    return false;
+                }
+
+                const rstInput = document.getElementById('rst_no');
+                if (rstInput && !rstInput.value.trim()) {
+                    if (confirm("RST Number is not filled. Do you want to proceed with NA in this field?")) {
+                        rstInput.value = 'NA';
+                    } else {
+                        e.preventDefault();
+                        rstInput.focus();
+                        return false;
+                    }
+                }
+            });
+        }
+
         const p = document.getElementById('partywt');
         const m = document.getElementById('millwt');
 
-        if (p) p.addEventListener('input', recalcSaleWeight);
-        if (m) m.addEventListener('input', recalcSaleWeight);
+        if (p) p.addEventListener('input', computeQtyAndAmountAndUpdateUI);
+        if (m) m.addEventListener('input', computeQtyAndAmountAndUpdateUI);
     });
     function setVal(id, val) {
         const el = document.getElementById(id);
         if (!el) return;
         el.value = (val === null || val === undefined) ? '' : Number(val).toFixed(2);
+    }
+
+    /* ===== Bora Breakdown Calculation ===== */
+    function calcBoraBreakdown() {
+        computeBoraParts();
+        updateSummary();
     }
 
     /* ===== Items array ===== */
@@ -483,139 +584,390 @@
     } catch (e) { itemsArray = []; }
     let editingIndex = null;
 
-    //* ===== Compute Bora ===== */
-    function computeBoraParts() {
-        const bn = getFloat('bn');
-        const bnwt = getFloat('bnwt');
-        const bo = getFloat('bo');
-        const bowt = getFloat('bowt');
-        const totalBora = (bn * bnwt * 0.01) + (bo * bowt * 0.01);
-        // TBWt should mirror this
-        setVal('tbwt', totalBora);
-        return { totalBora };
+    /* ===== Editable Amount State Management ===== */
+    let isAmountManuallyEdited = false;
+    let lastCalculatedQty = 0;
+    let lastCalculatedRate = 0;
+
+    function onAmountInput() {
+        isAmountManuallyEdited = true;
     }
 
-    /* ===== Compute Qty and Amount ===== */
-    function computeQtyAndAmountAndUpdateUI() {
-        const { totalBora } = computeBoraParts();    // this is TBWt
+    function onRateInput() {
+        isAmountManuallyEdited = false;
+        computeQtyAndAmountAndUpdateUI();
+    }
+
+    // Toggle Bora rate/amt input fields based on Return vs Purchase
+    function toggleBoraFields() {
+        const bType = document.getElementById('bora_type') ? document.getElementById('bora_type').value : 'RETURN';
+        const pFields = document.getElementById('row3_purchase_fields');
+        const rFields = document.getElementById('row3_return_fields');
+        if (bType === 'PURCHASE') {
+            if (pFields) pFields.style.display = '';
+            if (rFields) rFields.style.display = 'none';
+        } else {
+            if (pFields) pFields.style.display = 'none';
+            if (rFields) rFields.style.display = '';
+            ['bn_rate', 'bn_amt', 'bo_rate', 'bo_amt', 'total_bora_calc_amt', 'bora_amt', 'bora_wt_per_unit'].forEach(id => setVal(id, 0));
+        }
+        onItemSelectionChange();
+        computeQtyAndAmountAndUpdateUI();
+        updateSummary();
+    }
+
+    // Dynamic Bora Allocation Logic (TASK-14)
+    function onBoraInput() {
+        const bora = getFloat('bora');
+        setVal('row3_bora', bora);
+        const bnInput = document.getElementById('bn');
+        const boInput = document.getElementById('bo');
+        if (bnInput && boInput) {
+            bnInput.value = 0;
+            boInput.value = bora;
+        }
+        const bnDisp = document.getElementById('bn_display');
+        const boDisp = document.getElementById('bo_display');
+        if (bnDisp) bnDisp.value = 0;
+        if (boDisp) boDisp.value = bora;
+
+        computeQtyAndAmountAndUpdateUI();
+    }
+
+    function onBnInput() {
+        const bora = getFloat('bora');
+        setVal('row3_bora', bora);
+        let bn = getFloat('bn');
+        const boInput = document.getElementById('bo');
+        if (bn > bora) {
+            bn = bora;
+            const bnInput = document.getElementById('bn');
+            if (bnInput) bnInput.value = bora;
+        }
+        const bo = Math.max(0, bora - bn);
+        if (boInput) boInput.value = bo;
+
+        const bnDisp = document.getElementById('bn_display');
+        const boDisp = document.getElementById('bo_display');
+        if (bnDisp) bnDisp.value = bn;
+        if (boDisp) boDisp.value = bo;
+
+        computeQtyAndAmountAndUpdateUI();
+    }
+
+    /* ===== Compute Bora ===== */
+    function computeBoraParts() {
+        const bType = document.getElementById('bora_type') ? document.getElementById('bora_type').value : 'RETURN';
+        let totalBora = 0;
+        let itemBoraAmt = 0;
+
+        if (bType === 'PURCHASE') {
+            const bora = getFloat('bora');
+            const boraUnitWt = getFloat('bora_wt_per_unit');
+            const bnRate = getFloat('bn_rate');
+            const boRate = getFloat('bo_rate');
+
+            // For Purchase: Tare weight is bora * unit weight (e.g. 500 * 0.58 / 100 = 2.90 Qtl)
+            totalBora = (bora * boraUnitWt) * 0.01;
+
+            const bn = getFloat('bn_display') || getFloat('bn');
+            const bo = getFloat('bo_display') || getFloat('bo') || bora;
+            const bnAmt = bn * bnRate;
+            const boAmt = bo * boRate;
+            itemBoraAmt = bnAmt + boAmt;
+
+            setVal('bn_amt', bnAmt);
+            setVal('bo_amt', boAmt);
+            setVal('total_bora_calc_amt', itemBoraAmt);
+        } else {
+            const bn = getFloat('bn');
+            const bnwt = getFloat('bnwt'); // default 0 if blank
+            const bo = getFloat('bo');
+            const bowt = getFloat('bowt'); // default 0 if blank
+            totalBora = (bn * bnwt * 0.01) + (bo * bowt * 0.01);
+
+            setVal('bn_amt', 0);
+            setVal('bo_amt', 0);
+            setVal('total_bora_calc_amt', 0);
+        }
+
+        // Total Bora Weight mirrors to TBWt, Return Display, and Row 2 Bora Wt
+        setVal('tbwt', totalBora);
+        setVal('tbwt_return_display', totalBora);
+        setVal('row2_borawt', totalBora);
+        setVal('bora_amt', itemBoraAmt);
+
+        const bnDisp = document.getElementById('bn_display');
+        const boDisp = document.getElementById('bo_display');
+        if (bnDisp && bType !== 'PURCHASE') bnDisp.value = getFloat('bn');
+        if (boDisp && bType !== 'PURCHASE') boDisp.value = getFloat('bo');
+
+        return { totalBora, itemBoraAmt };
+    }
+
+    /* ===== Item Selection / LOT / DHAN Dynamics ===== */
+    function onItemSelectionChange() {
+        const sel = document.getElementById('itemSelect');
+        const lotCol = document.getElementById('lotno_col');
+        const itemCol = document.getElementById('item_col');
+        const dhanRow = document.getElementById('dhan_calc_row');
+        const qtyInput = document.getElementById('qty');
+
+        if (!sel || !sel.value) {
+            if (lotCol) lotCol.style.display = 'none';
+            if (itemCol) itemCol.className = 'col-md-3';
+            if (dhanRow) dhanRow.style.display = 'none';
+            if (qtyInput) qtyInput.readOnly = false;
+            return;
+        }
+
+        const itemText = sel.options[sel.selectedIndex].text.toUpperCase();
+
+        // 1. LOT condition: only show Lot No if item name contains LOT
+        if (itemText.includes('LOT')) {
+            if (lotCol) lotCol.style.display = '';
+            if (itemCol) itemCol.className = 'col-md-2';
+        } else {
+            if (lotCol) lotCol.style.display = 'none';
+            if (itemCol) itemCol.className = 'col-md-3';
+            const lotInput = document.getElementById('lotno');
+            if (lotInput && !editingIndex) lotInput.value = '';
+        }
+
+        // 2. DHAN condition: only show Minimum Wt calculation row & Bora breakdown for DHAN
+        const boraCard = document.getElementById('bora_breakdown_card');
+        if (itemText.includes('DHAN')) {
+            if (dhanRow) dhanRow.style.display = '';
+            if (boraCard) boraCard.style.display = '';
+            if (qtyInput) qtyInput.readOnly = true;
+        } else {
+            if (dhanRow) dhanRow.style.display = 'none';
+            if (boraCard) boraCard.style.display = 'none';
+            if (qtyInput) qtyInput.readOnly = false;
+        }
+
+        // 3. RICE bypass (TASK-50): hide bora type selector row & Min Wt toggle for RICE items
+        const isRice = itemText.includes('RICE');
+        const boraTypeRow = document.getElementById('bora_type');
+        const minWtToggle = document.getElementById('toggleMinWtCalcBtn');
+        if (isRice) {
+            if (boraTypeRow) boraTypeRow.closest('.d-flex, div').style.display = 'none';
+            if (minWtToggle) minWtToggle.style.display = 'none';
+        } else {
+            if (boraTypeRow) boraTypeRow.closest('.d-flex, div').style.display = '';
+            if (minWtToggle) minWtToggle.style.display = '';
+        }
+    }
+
+    /* Direct Net Weight input for Non-Dhan items */
+    function onDirectNetWeightInput() {
+        const qty = getFloat('qty');
+        setVal('row2_netwt', qty);
+        computeAmountFromQtyAndRate(qty);
+    }
+
+    /* When Min Wt (Party Wt) / Bora Wt are changed */
+    function onMinWtCalculation() {
+        const { totalBora } = computeBoraParts();
         const partywt = getFloat('partywt');
         const millwt = getFloat('millwt');
-        const rate = getFloat('rate');
-        const frkwt = getFloat('frkwt'); // <-- new: read FrkWt entered by user
-
-        // Difference Weight (party - mill)
-        const diff = partywt - millwt;
-        setVal('diffwt', diff);
-
-        // Qty = min(PWt, MWt) - TBWt (TBWt = totalBora). Never below 0.
-        // Qty = min(PWt, MWt) - TBWt - FrkWt. Never below 0.
         const tbwt = Number(totalBora) || 0;
-        const minWt = Math.min(Number(partywt) || 0, Number(millwt) || 0);
-        const qty = Math.max(0, frkwt - tbwt);
-        setVal('qty', qty);
+        const wt = (partywt && millwt) ? Math.max(partywt, millwt) : (partywt || millwt);
+        const qty = Math.max(0, wt - tbwt);
 
-        // Amount calculation: keep existing 0.01 factor (project-specific).
-        // Only compute when there is a positive qty and a rate (prevents NaN)
+        setVal('row2_netwt', qty);
+        setVal('qty', qty); // overwrites/suppresses direct net weight
+        computeAmountFromQtyAndRate(qty);
+    }
+
+    function computeAmountFromQtyAndRate(qty) {
+        const rate = getFloat('rate');
         let amount = 0;
         if (qty > 0 && rate !== 0) {
             amount = (qty * rate) / 100;
         }
-        setVal('lineAmount', amount);
+        if (!isAmountManuallyEdited || qty !== lastCalculatedQty || rate !== lastCalculatedRate) {
+            setVal('lineAmount', amount);
+            lastCalculatedQty = qty;
+            lastCalculatedRate = rate;
+            isAmountManuallyEdited = false;
+        }
+    }
 
+    /* ===== Compute Qty and Amount ===== */
+    function computeQtyAndAmountAndUpdateUI() {
+        const sel = document.getElementById('itemSelect');
+        const itemText = (sel && sel.value) ? sel.options[sel.selectedIndex].text.toUpperCase() : '';
+        const partywt = getFloat('partywt');
+
+        if (itemText.includes('DHAN') || partywt > 0) {
+            onMinWtCalculation();
+        } else {
+            computeBoraParts();
+            const qty = getFloat('qty');
+            computeAmountFromQtyAndRate(qty);
+        }
+        const qty = getFloat('qty');
+        const amount = getFloat('lineAmount');
         return { qty, amount };
     }
 
-   
+
 
 
     /* ===== Update Summary ===== */
     function updateSummary() {
-    let totalamt = 0;
-    let totalQty = 0;
+        let totalamt = 0;
+        let totalQty = 0;
+        let totalBoraAmt = 0;
 
-    // Collect totals (actual values)
-    itemsArray.forEach(it => {
-        totalamt += Number(it.amt || 0);
-        totalQty += Number(it.qty || 0);
-    });
+        // Collect totals (actual values)
+        let purchaseBoraQty = 0;
+        let singlePurchaseRate = 0;
+        let purchaseItemsCount = 0;
+        itemsArray.forEach(it => {
+            totalamt += Number(it.amt || 0);
+            totalQty += Number(it.qty || 0);
+            const bAmt = Number(it.bora_amt || 0);
+            totalBoraAmt += bAmt;
+            if ((it.bora_type || 'RETURN') === 'PURCHASE' && bAmt > 0) {
+                purchaseBoraQty += Number(it.bora || 0);
+                singlePurchaseRate = Number(it.bora_rate || 0);
+                purchaseItemsCount++;
+            }
+        });
 
-    /* === Batav (PERCENT ON AMOUNT) === */
-    const batavPercent = getFloat('batavpercent'); 
-    const batavamt = (totalamt * batavPercent) / 100;
+        // Live Active Row calculation if not currently editing an existing item from table
+        if (editingIndex === null) {
+            const activeAmt = getFloat('lineAmount');
+            const activeQty = getFloat('qty');
+            if (activeAmt > 0 || activeQty > 0) {
+                totalamt += activeAmt;
+                totalQty += activeQty;
+                const bType = document.getElementById('bora_type') ? document.getElementById('bora_type').value : 'RETURN';
+                if (bType === 'PURCHASE') {
+                    const activeBoraAmt = getFloat('bora_amt') || getFloat('total_bora_calc_amt');
+                    totalBoraAmt += activeBoraAmt;
+                    const activeBoraCount = getFloat('bora');
+                    if (activeBoraAmt > 0 && activeBoraCount > 0) {
+                        purchaseBoraQty += activeBoraCount;
+                        singlePurchaseRate = getFloat('bn_rate') || getFloat('bo_rate') || getFloat('bora_rate');
+                        purchaseItemsCount++;
+                    }
+                }
+            }
+        }
 
-    /* === Dalali (PER UNIT ON WEIGHT) === */
-    const drPerUnit = getFloat('dr');
-    const dalaliQuintal = totalQty / 100;
-    const dramt = drPerUnit * dalaliQuintal; // paise
+        // Check if bottom-left Bora breakdown card has values
+        const calcBoraTotal = getFloat('total_bora_calc_amt');
+        if (calcBoraTotal > 0 && totalBoraAmt === 0) {
+            totalBoraAmt = calcBoraTotal;
+        }
 
-    
+        // Bora breakdown display text
+        const boraBreakdownEl = document.getElementById('bora_breakdown_text');
+        if (boraBreakdownEl) {
+            if (totalBoraAmt > 0 && purchaseBoraQty > 0) {
+                if (purchaseItemsCount === 1) {
+                    boraBreakdownEl.textContent = `(${singlePurchaseRate.toFixed(2)} x ${purchaseBoraQty})`;
+                } else {
+                    const avgRate = totalBoraAmt / purchaseBoraQty;
+                    boraBreakdownEl.textContent = `(${avgRate.toFixed(2)} x ${purchaseBoraQty})`;
+                }
+            } else {
+                boraBreakdownEl.textContent = '';
+            }
+        }
 
-    /* === QI & Other === */
-    const qiAmt = Math.abs(getFloat('qi_total'));
-    const otherAmt = Math.abs(getFloat('other'));
-    const otherSign = document.getElementById('other_sign') ? document.getElementById('other_sign').value : '-';
-    const otherFactor = otherSign === '+' ? 1 : -1;
-    const advance = Math.abs(getFloat('advance'));
-    const advanceSign = document.getElementById('advance_sign') ? document.getElementById('advance_sign').value : '-';
-    const advanceFactor = advanceSign === '+' ? 1 : -1;
+        /* === Batav (PERCENT ON AMOUNT) === */
+        const batavPercent = getFloat('batavpercent');
+        const batavamt = (totalamt * batavPercent) / 100;
 
-    /* === FINAL TOTAL (actual calculation) === */
-    
-    const finalAmt =
-        totalamt
-        + batavamt
-        + dramt
-        - qiAmt 
-        + (otherAmt * otherFactor);
+        /* === Dalali (PER UNIT ON WEIGHT: dr Rs per 100 Qtl or 100 kg basis) === */
+        const drPerUnit = Math.abs(getFloat('dr'));
+        const dramt = Math.abs(drPerUnit * totalQty / 100);
 
-    /* === DISPLAY (÷100 FORMAT) === */
-    setVal('totalamt', totalamt);
-    setVal('batavamt', batavamt);
-    setVal('dramt', drPerUnit * dalaliQuintal); // ₹
+        /* === QI & Other === */
+        const qiAmt = Math.abs(getFloat('qi_total'));
+        const otherAmt = Math.abs(getFloat('other'));
+        const otherSign = document.getElementById('other_sign') ? document.getElementById('other_sign').value : '-';
+        const otherFactor = otherSign === '+' ? 1 : -1;
+        const advance = Math.abs(getFloat('advance'));
+        const advanceSign = document.getElementById('advance_sign') ? document.getElementById('advance_sign').value : '-';
+        const advanceFactor = advanceSign === '+' ? 1 : -1;
 
-    // total before advance
-    setVal('total', finalAmt);
-    // net after advance
-    const netAfterAdv = finalAmt + (advance * advanceFactor);
-    setVal('netamt', netAfterAdv);
+        /* === FINAL TOTAL (In Sale: Batav is deducted - batavamt, Dalali is deducted - dramt) === */
+        const finalAmt =
+            totalamt
+            + totalBoraAmt
+            - batavamt
+            - dramt
+            - qiAmt
+            + (otherAmt * otherFactor);
 
-    // update JSON
-    if (itemsJsonEl) itemsJsonEl.value = JSON.stringify(itemsArray);
-}
+        /* === DISPLAY (÷100 FORMAT) === */
+        setVal('totalamt', totalamt);
+        setVal('summary_bora_amt', totalBoraAmt);
+        setVal('batavamt', batavamt);
+        setVal('dramt', dramt); // ₹
+
+        // total before advance
+        setVal('total', finalAmt);
+        // net after advance
+        const netAfterAdv = finalAmt + (advance * advanceFactor);
+        setVal('netamt', netAfterAdv);
+
+        // update JSON
+        if (itemsJsonEl) itemsJsonEl.value = JSON.stringify(itemsArray);
+    }
 
     /* ===== Update Items Table ===== */
     function updateUI() {
         const tbody = document.getElementById('addedItemsTableBody');
         tbody.innerHTML = '';
 
+        // Check dynamic column visibility based on table items
+        const hasLot = itemsArray.some(it => (it.lotno && String(it.lotno).trim().length > 0) || (it.item_name && it.item_name.toUpperCase().includes('LOT')));
+        const hasPurchaseBora = itemsArray.some(it => (it.bora_type || 'RETURN').toUpperCase() === 'PURCHASE');
+        const hasTareOrMinWt = itemsArray.some(it => Number(it.partywt || 0) > 0 || Number(it.tbwt || 0) > 0 || (it.item_name && it.item_name.toUpperCase().includes('DHAN')));
+
+        const lotTh = document.querySelector('#itemsTable th.col-lot');
+        const rateTh = document.querySelector('#itemsTable th.col-bora-rate');
+        const amtTh = document.querySelector('#itemsTable th.col-bora-amt');
+        const minwtTh = document.querySelector('#itemsTable th.col-minwt');
+        const tbwtTh = document.querySelector('#itemsTable th.col-tbwt');
+
+        if (lotTh) lotTh.style.display = hasLot ? '' : 'none';
+        if (rateTh) rateTh.style.display = hasPurchaseBora ? '' : 'none';
+        if (amtTh) amtTh.style.display = hasPurchaseBora ? '' : 'none';
+        if (minwtTh) minwtTh.style.display = hasTareOrMinWt ? '' : 'none';
+        if (tbwtTh) tbwtTh.style.display = hasTareOrMinWt ? '' : 'none';
+
         itemsArray.forEach((it, idx) => {
             const tr = document.createElement('tr');
+            tr.style.cursor = 'pointer';
+            tr.title = 'Click row to select/edit item';
+            tr.onclick = function() { editItem(idx); };
+            if (editingIndex === idx) tr.classList.add('table-warning');
+
+            const isPurchase = (it.bora_type || 'RETURN').toUpperCase() === 'PURCHASE';
+            const typeLabel = isPurchase ? '<div class="text-secondary small fw-bold" style="font-size:0.75rem;">(purchase)</div>' : '<div class="text-muted small" style="font-size:0.75rem;">(return)</div>';
 
             tr.innerHTML = `
             <td>${it.item_name}</td>
-            <td>${Number(it.bora).toFixed(2)}</td>
-
-            <!-- Hidden columns for BN/BO -->
-            <td style="display:none;">${it.bn}</td>
-            <td style="display:none;">${it.bnwt}</td>
-            <td style="display:none;">${it.bo}</td>
-            <td style="display:none;">${it.bowt}</td>
-            <td>${Number(it.tbwt || 0).toFixed(2)}</td>
-            <td>${Number(it.qty).toFixed(2)}</td>
-            <td>${Number(it.frkwt || 0).toFixed(2)}</td>
-            <td>${Number(it.rate).toFixed(2)}</td>
-            <td class="text-end">${Number(it.amt).toFixed(2)}</td>
-            <td>${Number(it.partywt).toFixed(2)}</td>
-            <td>${Number(it.millwt).toFixed(2)}</td>
-            <td>${Number(it.diffwt).toFixed(2)}</td>
-            <td>${it.lotno || ''}</td>
-
-            <td class="text-center">
-                <div class="d-flex justify-content-center gap-1">
-                    <button type="button" class="btn btn-warning btn-sm" onclick="editItem(${idx})">Update</button>
-                    <button type="button" class="btn btn-danger btn-sm" onclick="removeItem(${idx})">Remove</button>
-                </div>
+            <td class="col-lot" style="${hasLot ? '' : 'display:none;'}">${it.lotno || ''}</td>
+            <td>
+                <div>${Number(it.bora || 0).toFixed(2)}${it.bora_wt_per_unit > 0 ? `<br><small class="text-muted">(${Number(it.bora_wt_per_unit).toFixed(2)})</small>` : ''}</div>
+                ${typeLabel}
             </td>
+            <td class="col-bora-rate" style="${hasPurchaseBora ? '' : 'display:none;'}">${Number(it.bora_rate || 0).toFixed(2)}</td>
+            <td class="col-bora-amt" style="${hasPurchaseBora ? '' : 'display:none;'}">${Number(it.bora_amt || 0).toFixed(2)}</td>
+
+            <td class="col-minwt" style="${hasTareOrMinWt ? '' : 'display:none;'}">${Number(it.partywt || 0).toFixed(2)}</td>
+            <td class="col-tbwt" style="${hasTareOrMinWt ? '' : 'display:none;'}">${Number(it.tbwt || 0).toFixed(2)}</td>
+            <td>${Number(it.qty || 0).toFixed(2)}</td>
+            <td>${Number(it.rate || 0).toFixed(2)}</td>
+            <td class="text-end fw-bold">${Number(it.amt || 0).toFixed(2)}</td>
         `;
 
             tbody.appendChild(tr);
@@ -627,45 +979,69 @@
 
     /* ===== Reset Form Fields ===== */
     function resetAddFormFields() {
-        // Clear select and LotNo explicitly
         const sel = document.getElementById('itemSelect');
         if (sel) sel.value = '';
         const lotEl = document.getElementById('lotno');
         if (lotEl) lotEl.value = '';
 
-        // Editable numeric inputs: make them blank for easy user entry
-        ['bora', 'bn', 'bnwt', 'bo', 'bowt', 'partywt', 'millwt', 'frkwt', 'rate'].forEach(id => {
+        const bTypeSel = document.getElementById('bora_type');
+        if (bTypeSel) bTypeSel.value = 'RETURN';
+
+        // Editable numeric inputs: make them blank for easy user entry (preserve standard tare weights)
+        ['bora', 'bora_wt_per_unit', 'bn', 'bo', 'partywt', 'millwt', 'frkwt', 'rate', 'bn_rate', 'bo_rate'].forEach(id => {
             const el = document.getElementById(id);
             if (el) el.value = '';
         });
+        const bnwtEl = document.getElementById('bnwt');
+        if (bnwtEl) bnwtEl.value = '0';
+        const bowtEl = document.getElementById('bowt');
+        if (bowtEl) bowtEl.value = '0';
 
         // Computed / readonly fields: keep them as formatted 0.00 using setVal
-        ['tbwt', 'qty', 'lineAmount', 'diffwt'].forEach(id => {
+        ['row3_bora', 'row2_borawt', 'row2_netwt', 'tbwt', 'tbwt_return_display', 'qty', 'lineAmount', 'diffwt', 'bn_amt', 'bo_amt', 'total_bora_calc_amt', 'bora_amt', 'bn_display', 'bo_display'].forEach(id => {
             setVal(id, 0);
         });
 
+        toggleBoraFields();
+        onItemSelectionChange();
+
+        isAmountManuallyEdited = false;
+        lastCalculatedQty = 0;
+        lastCalculatedRate = 0;
+
         editingIndex = null;
-        const btn = document.getElementById('addItemBtn');
-        if (btn) {
-            btn.textContent = 'Add';
-            btn.classList.remove('btn-primary');
-            btn.classList.add('btn-success');
-        }
+        const addBtn = document.getElementById('addItemBtn');
+        const updateBtn = document.getElementById('updateItemBtn');
+        const removeBtn = document.getElementById('removeItemBtn');
+        const cancelBtn = document.getElementById('cancelEditBtn');
+
+        if (addBtn) addBtn.style.display = '';
+        if (updateBtn) updateBtn.style.display = 'none';
+        if (removeBtn) removeBtn.style.display = 'none';
+        if (cancelBtn) cancelBtn.style.display = 'none';
     }
 
 
-    /* ===== Add / Update Item ===== */
-    /* ===== Add / Update Item ===== */
-    document.getElementById('addItemBtn').addEventListener('click', function () {
+    /* ===== Save Item (Add or Update) ===== */
+    function saveCurrentItem() {
         const itemSelect = document.getElementById('itemSelect');
-        if (!itemSelect.value) { alert('Select item'); return; }
-        const itemName = itemSelect.options[itemSelect.selectedIndex].text;
+        const itemVal = (window.jQuery ? $('#itemSelect').val() : null) || (itemSelect ? itemSelect.value : '');
+        if (!itemVal) { alert('Select item'); return; }
+        const itemText = itemSelect.options[itemSelect.selectedIndex] ? itemSelect.options[itemSelect.selectedIndex].text : '';
+        const itemName = (window.jQuery && $('#itemSelect').find('option:selected').text()) ? $('#itemSelect').find('option:selected').text() : itemText;
 
         const bora = getFloat('bora'), bn = getFloat('bn'), bnwt = getFloat('bnwt'),
             bo = getFloat('bo'), bowt = getFloat('bowt'),
             partywt = getFloat('partywt'), millwt = getFloat('millwt'), rate = getFloat('rate'),
             frkwt = getFloat('frkwt'),
             lotno = document.getElementById('lotno').value || '';
+
+        const bType = document.getElementById('bora_type') ? document.getElementById('bora_type').value : 'RETURN';
+        const bnRate = (bType === 'PURCHASE') ? getFloat('bn_rate') : 0;
+        const boRate = (bType === 'PURCHASE') ? getFloat('bo_rate') : 0;
+        const bnAmt = (bType === 'PURCHASE') ? (bn * bnRate) : 0;
+        const boAmt = (bType === 'PURCHASE') ? (bo * boRate) : 0;
+        const itemBoraAmt = (bType === 'PURCHASE') ? (bnAmt + boAmt) : 0;
 
         const { qty, amount } = computeQtyAndAmountAndUpdateUI();
         const tbwt = getFloat('tbwt'); // read AFTER compute so it’s updated
@@ -674,10 +1050,18 @@
             item_id: itemSelect.value,
             item_name: itemName,
             bora,
+            bora_type: bType,
+            bora_rate: boRate || bnRate || 0,
+            bora_amt: itemBoraAmt,
+            bora_wt_per_unit: (bType === 'PURCHASE') ? getFloat('bora_wt_per_unit') : 0, // TASK-51
             bn,
             bnwt,
+            bn_rate: bnRate,
+            bn_amt: bnAmt,
             bo,
             bowt,
+            bo_rate: boRate,
+            bo_amt: boAmt,
             tbwt,
             qty,
             rate,
@@ -703,8 +1087,6 @@
         resetAddFormFields();
 
         // --- focus Remark after row is added ---
-        // Try to focus either #id_remark or #remark (whichever your template uses).
-        // Small timeout allows any DOM updates to finish.
         setTimeout(() => {
             const remark = document.querySelector('#id_remark, #remark');
             if (remark) {
@@ -716,7 +1098,26 @@
                 }
             }
         }, 120);
-    });
+    }
+
+    const addItemBtnEl = document.getElementById('addItemBtn');
+    if (addItemBtnEl) addItemBtnEl.addEventListener('click', saveCurrentItem);
+
+    const updateItemBtnEl = document.getElementById('updateItemBtn');
+    if (updateItemBtnEl) updateItemBtnEl.addEventListener('click', saveCurrentItem);
+
+    const removeItemBtnEl = document.getElementById('removeItemBtn');
+    if (removeItemBtnEl) {
+        removeItemBtnEl.addEventListener('click', function () {
+            if (editingIndex !== null && editingIndex >= 0) {
+                removeItem(editingIndex);
+                resetAddFormFields();
+            }
+        });
+    }
+
+    const cancelEditBtnEl = document.getElementById('cancelEditBtn');
+    if (cancelEditBtnEl) cancelEditBtnEl.addEventListener('click', resetAddFormFields);
 
 
 
@@ -730,29 +1131,88 @@
         editingIndex = idx;
 
         document.getElementById('itemSelect').value = it.item_id;
+        const bTypeSel = document.getElementById('bora_type');
+        if (bTypeSel) bTypeSel.value = it.bora_type || 'RETURN';
+        toggleBoraFields();
+        setVal('bora_wt_per_unit', it.bora_wt_per_unit || (it.bnwt || 0));
+        setVal('bn_rate', it.bn_rate || 0);
+        setVal('bn_amt', it.bn_amt || 0);
+        setVal('bo_rate', it.bo_rate || it.bora_rate || 0);
+        setVal('bo_amt', it.bo_amt || 0);
+        setVal('total_bora_calc_amt', it.bora_amt || 0);
+        setVal('bora_amt', it.bora_amt || 0);
+
         setVal('bora', it.bora);
+        setVal('row3_bora', it.bora);
         setVal('bn', it.bn);
         setVal('bnwt', it.bnwt);
         setVal('bo', it.bo);
         setVal('bowt', it.bowt);
         setVal('tbwt', it.tbwt || 0);
-        setVal('qty', it.qty);
-        setVal('rate', it.rate);
-        setVal('lineAmount', it.amt);
+        setVal('tbwt_return_display', it.tbwt || 0);
+        setVal('row2_borawt', it.tbwt || 0);
         setVal('partywt', it.partywt);
         setVal('millwt', it.millwt);
         setVal('diffwt', it.diffwt);
-        setVal('frkwt', it.frkwt); // <-- new
-        document.getElementById('lotno').value = it.lotno;
+        setVal('row2_netwt', it.qty);
+        setVal('qty', it.qty);
+        setVal('rate', it.rate);
+        setVal('lineAmount', it.amt);
+        setVal('frkwt', it.frkwt);
+        document.getElementById('lotno').value = it.lotno || '';
 
-        const btn = document.getElementById('addItemBtn');
-        if (btn) { btn.textContent = 'Update Item'; btn.classList.replace('btn-success', 'btn-primary'); }
+        lastCalculatedQty = Number(it.qty) || 0;
+        lastCalculatedRate = Number(it.rate) || 0;
+        isAmountManuallyEdited = true;
+
+        const addBtn = document.getElementById('addItemBtn');
+        const updateBtn = document.getElementById('updateItemBtn');
+        const removeBtn = document.getElementById('removeItemBtn');
+        const cancelBtn = document.getElementById('cancelEditBtn');
+
+        if (addBtn) addBtn.style.display = 'none';
+        if (updateBtn) updateBtn.style.display = '';
+        if (removeBtn) removeBtn.style.display = '';
+        if (cancelBtn) cancelBtn.style.display = '';
+
+        onItemSelectionChange();
     }
 
     /* ===== DOMContentLoaded ===== */
     document.addEventListener('DOMContentLoaded', function () {
 
         if (itemsArray.length) updateUI();
+
+        // Bind Select2 change event to item selection if jQuery exists
+        if (window.jQuery) {
+            $('#itemSelect').on('select2:select change', function() {
+                onItemSelectionChange();
+            });
+        }
+
+        // Toggle Min Wt / Tare sub calculation row & Bora breakdown
+        const toggleMinBtn = document.getElementById('toggleMinWtCalcBtn');
+        if (toggleMinBtn) {
+            toggleMinBtn.addEventListener('click', function(e) {
+                e.preventDefault();
+                const dhanRow = document.getElementById('dhan_calc_row');
+                const boraCard = document.getElementById('bora_breakdown_card');
+                const qtyInput = document.getElementById('qty');
+                if (dhanRow) {
+                    if (dhanRow.style.display === 'none' || !dhanRow.style.display) {
+                        dhanRow.style.display = '';
+                        if (boraCard) boraCard.style.display = '';
+                        if (qtyInput) qtyInput.readOnly = true;
+                        const pwt = document.getElementById('partywt');
+                        if (pwt) pwt.focus();
+                    } else {
+                        dhanRow.style.display = 'none';
+                        if (boraCard) boraCard.style.display = 'none';
+                        if (qtyInput) qtyInput.readOnly = false;
+                    }
+                }
+            });
+        }
 
         // define ONLY once
         const itemsBody = document.getElementById('addedItemsTableBody');
@@ -766,9 +1226,31 @@
             qiPer.value = (totalQi / lotCount).toFixed(2);
         }
 
+        onItemSelectionChange();
         computeQtyAndAmountAndUpdateUI();
         updateSummary();
 
+
+        // Dynamic Bora Allocation events
+        const boraInput = document.getElementById('bora');
+        if (boraInput) {
+            boraInput.addEventListener('input', onBoraInput);
+        }
+        const bnInputEl = document.getElementById('bn');
+        if (bnInputEl) {
+            bnInputEl.addEventListener('input', onBnInput);
+        }
+        const boInputEl = document.getElementById('bo');
+        if (boInputEl) {
+            boInputEl.addEventListener('input', computeQtyAndAmountAndUpdateUI);
+        }
+        const bRateInputEl = document.getElementById('bora_rate');
+        if (bRateInputEl) {
+            bRateInputEl.addEventListener('input', function () {
+                syncBoraRateToBreakdown();
+                computeQtyAndAmountAndUpdateUI();
+            });
+        }
 
         // TBWt auto-calculated, lock input
         const tbwtEl = document.getElementById('tbwt');
@@ -802,23 +1284,49 @@
                 }
             });
         }
-        // Move focus on Enter for compact item entry order
-        const order = ['bnwt', 'bo', 'bowt', 'tbwt', 'partywt', 'millwt', 'frkwt', 'rate'];
-        order.forEach((id, idx) => {
-            const el = document.getElementById(id);
-            if (el) {
-                el.addEventListener('keydown', function (e) {
-                    if (e.key === 'Enter') {
+        // Req 7: Clear default '0' / '0.00' on focus/click
+        document.querySelectorAll('input[type="number"], input[type="text"]').forEach(input => {
+            input.addEventListener('focus', function() {
+                const val = (this.value || '').trim();
+                if (val === '0' || val === '0.0' || val === '0.00' || val === '0.000') {
+                    this.value = '';
+                }
+            });
+        });
+
+        // Req 9: Continuous sequential Enter key navigation across entire form
+        const enterSequence = [
+            'invno', 'invdate', 'awakno', 'vehicleno', 'party', 'broker', 'firm', 'rst_no',
+            'itemSelect', 'lotno', 'bora', 'bora_wt_per_unit', 'bn_rate', 'bo_rate',
+            'partywt', 'qty', 'rate', 'lineAmount',
+            'remark', 'batavpercent', 'dr', 'qi_per', 'other', 'advance'
+        ];
+
+        document.querySelectorAll('input, select, textarea').forEach(el => {
+            el.addEventListener('keydown', function(e) {
+                if (e.key === 'Enter') {
+                    // Allow Shift+Enter or Enter in textarea if user wants multiline
+                    if (this.tagName === 'TEXTAREA' && e.shiftKey) return;
+
+                    const curId = this.id || this.name;
+                    const curIdx = enterSequence.indexOf(curId);
+                    if (curIdx !== -1) {
                         e.preventDefault();
-                        const next = order[idx + 1];
-                        if (next) {
-                            const nextEl = document.getElementById(next);
-                            if (nextEl) nextEl.focus();
+                        // Find next visible & enabled element in sequence
+                        for (let i = curIdx + 1; i < enterSequence.length; i++) {
+                            const nextTarget = document.getElementById(enterSequence[i]) || document.querySelector(`[name="${enterSequence[i]}"]`);
+                            if (nextTarget && nextTarget.offsetParent !== null && !nextTarget.disabled && !nextTarget.readOnly) {
+                                nextTarget.focus();
+                                if (typeof nextTarget.select === 'function') nextTarget.select();
+                                return;
+                            }
                         }
-                        computeQtyAndAmountAndUpdateUI();
+                        // If reached end of sequence, focus Save button
+                        const saveBtn = document.querySelector('button[type="submit"]');
+                        if (saveBtn) saveBtn.focus();
                     }
-                });
-            }
+                }
+            });
         });
 
         // === Live summary updates ===
@@ -845,15 +1353,12 @@
 
         // Also update summary when numeric fields that affect line amount change
         // (in case user types directly into party/mill/rate without leaving field)
-        ['partywt', 'millwt', 'frkwt', 'rate', 'bn', 'bnwt', 'bo', 'bowt', 'tbwt', 'qty'].forEach(id => {
+        ['partywt', 'millwt', 'frkwt', 'rate', 'bn', 'bnwt', 'bo', 'bowt', 'tbwt', 'qty', 'lineAmount', 'bora'].forEach(id => {
             const el = document.getElementById(id);
             if (el) {
                 el.addEventListener('input', function () {
                     computeQtyAndAmountAndUpdateUI();
-                    // if user changed a line-affecting field while editing (but before Add),
-                    // update visible summary amounts to reflect current line amount when appropriate.
-                    // We only update summary here if itemsArray already has rows (so totals are meaningful).
-                    if (itemsArray.length) updateSummary();
+                    updateSummary();
                 });
             }
         });
@@ -877,8 +1382,8 @@
         }
 
         const qiObserver = new MutationObserver(() => {
-        // ✅ Edit mode me QI ko auto-reset mat karo
-        // sirf tab auto-calc jab user qi_per me type kare
+            // ✅ Edit mode me QI ko auto-reset mat karo
+            // sirf tab auto-calc jab user qi_per me type kare
             if (document.activeElement === qiPerInput) {
                 updateQI();
             }
@@ -898,6 +1403,7 @@
     const sendEmailChk = document.getElementById("send_email");
 
     function updateEmailCheckbox() {
+        if (!partySelect || !sendEmailChk) return;
         const opt = partySelect.options[partySelect.selectedIndex];
         const email = opt ? opt.getAttribute("data-email") : "";
 
@@ -911,8 +1417,10 @@
     }
 
     // On load (edit mode) + on change
-    updateEmailCheckbox();
-    partySelect.addEventListener("change", updateEmailCheckbox);
+    if (partySelect && sendEmailChk) {
+        updateEmailCheckbox();
+        partySelect.addEventListener("change", updateEmailCheckbox);
+    }
 </script>
 
 

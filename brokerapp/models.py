@@ -38,6 +38,20 @@ class Firm(models.Model):
 
     def __str__(self):
         return self.firmname
+
+class AwakBook(models.Model):
+    org = models.ForeignKey('Organization', on_delete=models.CASCADE, null=True, blank=True)
+    firm = models.ForeignKey('Firm', on_delete=models.CASCADE)
+    book_no = models.CharField(max_length=50)
+    awak_from = models.PositiveIntegerField()
+    awak_to = models.PositiveIntegerField()
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ['firm', 'awak_from']
+
+    def __str__(self):
+        return f"Book {self.book_no} ({self.firm}): {self.awak_from} - {self.awak_to}"
     
 class HeadItem(models.Model):
     item_name = models.CharField(max_length=100, primary_key=True)
@@ -49,6 +63,7 @@ class HeadItem(models.Model):
 
 class SaleMaster(models.Model):
     invno = models.AutoField(primary_key=True)
+    serial_no = models.CharField("Serial No", max_length=50, blank=False, null=False, default="")
     org = models.ForeignKey('Organization', on_delete=models.CASCADE,null=True, blank=True)
     created_by = models.ForeignKey(User, on_delete=models.SET_NULL, null=True, blank=True)
     invdate = models.DateField()
@@ -63,6 +78,9 @@ class SaleMaster(models.Model):
     vehicleno = models.CharField(max_length=50, blank=True, null=True)
 
     totalamt = models.DecimalField(max_digits=12, decimal_places=2, default=0)
+
+    # Bora accounting amount at header level
+    bora_amt = models.DecimalField(max_digits=12, decimal_places=2, default=0)
 
     # RENAMED fields: borapercent -> batavpercent, boraamt -> batavamt
     # (since DB is empty it's safe to replace names)
@@ -93,10 +111,17 @@ class SaleMaster(models.Model):
 
 
 class SaleDetails(models.Model):
+    BORA_TYPE_CHOICES = (
+        ("RETURN", "Return"),
+        ("PURCHASE", "Purchase"),
+    )
     salemaster = models.ForeignKey("SaleMaster", on_delete=models.CASCADE, related_name='details')
     item = models.ForeignKey("HeadItem", on_delete=models.CASCADE)
 
     bora = models.DecimalField(max_digits=12, decimal_places=2, default=0)
+    bora_type = models.CharField(max_length=10, choices=BORA_TYPE_CHOICES, default="RETURN")
+    bora_rate = models.DecimalField(max_digits=10, decimal_places=2, default=0)
+    bora_amt = models.DecimalField(max_digits=12, decimal_places=2, default=0)
 
     # NEW 4 fields after bora
     bn = models.DecimalField(max_digits=12, decimal_places=2, default=0)
@@ -121,10 +146,12 @@ class SaleDetails(models.Model):
 
     # 👇 YAHI paste karo
     def save(self, *args, **kwargs):
-        if self.rate and self.qty:
-            self.amount = (self.rate * self.qty) / Decimal('100')
-        else:
-            self.amount = Decimal('0.00')
+        # Only auto-calculate amount if amount wasn't manually set or provided
+        if not self.amount or self.amount == Decimal('0.00'):
+            if self.rate and self.qty:
+                self.amount = (self.rate * self.qty) / Decimal('100')
+            else:
+                self.amount = Decimal('0.00')
         super().save(*args, **kwargs)
 
 
@@ -136,6 +163,7 @@ class SaleDetails(models.Model):
 
 class PurchaseMaster(models.Model):
     invno = models.AutoField(primary_key=True)
+    serial_no = models.CharField("Serial No", max_length=50, blank=False, null=False, default="")
     org = models.ForeignKey('Organization', on_delete=models.CASCADE,null=True, blank=True)
     created_by = models.ForeignKey(User, on_delete=models.SET_NULL, null=True, blank=True)
     invdate = models.DateField()
@@ -149,6 +177,9 @@ class PurchaseMaster(models.Model):
 
     vehicleno = models.CharField(max_length=50, blank=True, null=True)
     totalamt = models.DecimalField(max_digits=12, decimal_places=2, default=0)
+
+    # Bora accounting amount at header level
+    bora_amt = models.DecimalField(max_digits=12, decimal_places=2, default=0)
 
     # RENAMED fields
     batavpercent = models.DecimalField(max_digits=5, decimal_places=2, default=0)
@@ -174,10 +205,17 @@ class PurchaseMaster(models.Model):
         return f"Purchase Invoice {self.invno} - {self.party}"
 
 class PurchaseDetails(models.Model):
+    BORA_TYPE_CHOICES = (
+        ("RETURN", "Return"),
+        ("PURCHASE", "Purchase"),
+    )
     purchasemaster = models.ForeignKey("PurchaseMaster", on_delete=models.CASCADE, related_name='details')
     item = models.ForeignKey("HeadItem", on_delete=models.CASCADE)
 
     bora = models.DecimalField(max_digits=12, decimal_places=2, default=0)
+    bora_type = models.CharField(max_length=10, choices=BORA_TYPE_CHOICES, default="RETURN")
+    bora_rate = models.DecimalField(max_digits=10, decimal_places=2, default=0)
+    bora_amt = models.DecimalField(max_digits=12, decimal_places=2, default=0)
 
     # NEW 4 fields after bora
     bn = models.DecimalField(max_digits=12, decimal_places=2, default=0)
@@ -199,10 +237,12 @@ class PurchaseDetails(models.Model):
     lotno = models.CharField(max_length=50, blank=True, null=True)
 
     def save(self, *args, **kwargs):
-        if self.rate and self.qty:
-            self.amount = (self.rate * self.qty) / Decimal('100')
-        else:
-            self.amount = Decimal('0.00')
+        # Only auto-calculate amount if amount wasn't manually set or provided
+        if not self.amount or self.amount == Decimal('0.00'):
+            if self.rate and self.qty:
+                self.amount = (self.rate * self.qty) / Decimal('100')
+            else:
+                self.amount = Decimal('0.00')
         super().save(*args, **kwargs)
 
     def __str__(self):
@@ -237,6 +277,7 @@ class JamaEntry(models.Model):
     firm = models.ForeignKey('Firm', on_delete=models.PROTECT, blank=True, null=True)
     firm_name = models.CharField(max_length=100, blank=True, default='')
 
+    through = models.CharField(max_length=100, blank=True, default='')
     amount = models.DecimalField(max_digits=14, decimal_places=2)
     remark = models.CharField(max_length=255, blank=True, default='')
     created_at = models.DateTimeField(auto_now_add=True)
@@ -262,6 +303,7 @@ class NaameEntry(models.Model):
     firm = models.ForeignKey('Firm', on_delete=models.PROTECT, blank=True, null=True)
     firm_name = models.CharField(max_length=100, blank=True, default='')
 
+    through = models.CharField(max_length=100, blank=True, default='')
     amount = models.DecimalField(max_digits=14, decimal_places=2)
     remark = models.CharField(max_length=255, blank=True, default='')
     created_at = models.DateTimeField(auto_now_add=True)
@@ -291,4 +333,67 @@ class OrgScopedModel(models.Model):
     org = models.ForeignKey(Organization, on_delete=models.CASCADE)
     created_by = models.ForeignKey(User, on_delete=models.SET_NULL, null=True, blank=True)
     class Meta:
-        abstract = True 
+        abstract = True
+
+
+class MultiDeliverySauda(models.Model):
+    SAUDA_TYPE_CHOICES = (
+        ("SALE", "Sale"),
+        ("PURCHASE", "Purchase"),
+    )
+    id = models.AutoField(primary_key=True)
+    sauda_no = models.CharField("Sauda No", max_length=50, blank=False, null=False, default="")
+    sauda_type = models.CharField(max_length=10, choices=SAUDA_TYPE_CHOICES, default="SALE")
+    org = models.ForeignKey('Organization', on_delete=models.CASCADE, null=True, blank=True)
+    created_by = models.ForeignKey(User, on_delete=models.SET_NULL, null=True, blank=True)
+    sauda_date = models.DateField()
+
+    party = models.ForeignKey("HeadParty", on_delete=models.CASCADE)
+    broker = models.ForeignKey("Broker", on_delete=models.CASCADE)
+    firm = models.ForeignKey("Firm", on_delete=models.CASCADE, null=True, blank=True)
+    item = models.ForeignKey("HeadItem", on_delete=models.CASCADE)
+
+    rate = models.DecimalField(max_digits=12, decimal_places=2, default=0)
+    total_bora = models.DecimalField(max_digits=12, decimal_places=2, default=0)
+    total_weight = models.DecimalField(max_digits=12, decimal_places=2, default=0)
+    gross_amount = models.DecimalField(max_digits=12, decimal_places=2, default=0)
+
+    batavpercent = models.DecimalField(max_digits=5, decimal_places=2, default=0)
+    batavamt = models.DecimalField(max_digits=12, decimal_places=2, default=0)
+
+    dr = models.DecimalField(max_digits=12, decimal_places=2, default=0)
+    dramt = models.DecimalField(max_digits=12, decimal_places=2, default=0)
+
+    qi = models.DecimalField(max_digits=12, decimal_places=2, default=0)
+    other = models.DecimalField(max_digits=12, decimal_places=2, default=0)
+    other_sign = models.CharField(max_length=1, default="-")
+    total = models.DecimalField(max_digits=12, decimal_places=2, default=0)
+    advance = models.DecimalField(max_digits=12, decimal_places=2, default=0)
+    advance_sign = models.CharField(max_length=1, default="-")
+    netamt = models.DecimalField(max_digits=12, decimal_places=2, default=0)
+
+    remark = models.CharField(max_length=255, blank=True, null=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ['-sauda_date', '-id']
+
+    def __str__(self):
+        return f"Sauda {self.sauda_no} - {self.party} - {self.item}"
+
+
+class MultiDeliveryItem(models.Model):
+    sauda = models.ForeignKey(MultiDeliverySauda, on_delete=models.CASCADE, related_name='deliveries')
+    delivery_date = models.DateField()
+    awakno = models.CharField(max_length=50, blank=True, null=True)
+    vehicleno = models.CharField(max_length=50, blank=True, null=True)
+    bora = models.DecimalField(max_digits=12, decimal_places=2, default=0)
+    weight = models.DecimalField(max_digits=12, decimal_places=2, default=0)
+    lotno = models.CharField(max_length=50, blank=True, null=True)
+    remark = models.CharField(max_length=255, blank=True, null=True)
+
+    class Meta:
+        ordering = ['delivery_date', 'id']
+
+    def __str__(self):
+        return f"Delivery {self.awakno} ({self.delivery_date}): {self.bora}B / {self.weight}Q" 

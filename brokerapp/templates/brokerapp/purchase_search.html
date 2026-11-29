@@ -18,6 +18,26 @@
 
         <div class="row g-2 align-items-end">
 
+          <!-- Awak / Jawak No. -->
+          <div class="col-auto" style="min-width:140px;">
+            <label class="form-label mb-1">Awak / Jawak No</label>
+            <input type="text"
+                   name="awakno"
+                   class="form-control form-control-sm"
+                   value="{{ request.GET.awakno|default_if_none:'' }}"
+                   placeholder="Awak / Jawak No">
+          </div>
+
+          <!-- S. No. -->
+          <div class="col-auto" style="min-width:140px;">
+            <label class="form-label mb-1">S. No.</label>
+            <input type="text"
+                   name="sno"
+                   class="form-control form-control-sm"
+                   value="{{ request.GET.sno|default_if_none:'' }}"
+                   placeholder="S. No.">
+          </div>
+
           <!-- Party -->
           <div class="col-auto" style="min-width:200px;">
             <label class="form-label mb-1">Party</label>
@@ -70,22 +90,33 @@
           <table class="table table-sm table-hover align-middle">
             <thead class="table-light">
               <tr>
-                <th>Lot No</th>
+                <th>Awak/Jawak No</th>
+                <th>S. No.</th>
+                <th>Inv No</th>
+                <th>Date</th>
                 <th>Party Name</th>
                 <th>Broker</th>
                 <th>Firm</th>
-                <th>Inv No</th>
+                <th>Lot No</th>
+                <th>Actions</th>
               </tr>
             </thead>
 
             <tbody>
               {% for p in purchases %}
               <tr>
-                <td>{{ p.lotno }}</td>
+                <td>{{ p.purchasemaster.awakno|default:p.purchasemaster.extra|default:"—" }}</td>
+                <td>{{ p.purchasemaster.serial_no|default:"—" }}</td>
+                <td>{{ p.purchasemaster.invno }}</td>
+                <td>{{ p.purchasemaster.invdate|date:"d-m-Y" }}</td>
                 <td>{{ p.purchasemaster.party.partyname }}</td>
                 <td>{{ p.purchasemaster.broker.brokername }}</td>
                 <td>{{ p.purchasemaster.firm.firmname }}</td>
-                <td>{{ p.purchasemaster.invno }}</td>
+                <td>{{ p.lotno }}</td>
+                <td>
+                  <a href="{% url 'purchase_form_update' p.purchasemaster.invno %}" class="btn btn-xs btn-outline-primary py-0 px-1 me-1" style="font-size:11px;">Edit</a>
+                  <a href="{% url 'purchase_invoice_pdf' p.purchasemaster.invno %}" target="_blank" class="btn btn-xs btn-outline-secondary py-0 px-1" style="font-size:11px;">Print</a>
+                </td>
               </tr>
               {% endfor %}
             </tbody>

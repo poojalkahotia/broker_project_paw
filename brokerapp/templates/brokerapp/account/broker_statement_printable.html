@@ -1,6 +1,30 @@
 {% extends "brokerapp/base.html" %}
 {% load static %}
 {% block content %}
+<style>
+  @media print {
+    body, html {
+      height: auto !important;
+      overflow: visible !important;
+    }
+    .container-fluid, .card, .card-body, .table-responsive {
+      max-height: none !important;
+      height: auto !important;
+      overflow: visible !important;
+      padding: 0 !important;
+      margin: 0 !important;
+    }
+    .sauda-card {
+      page-break-inside: avoid !important;
+      break-inside: avoid !important;
+      margin-bottom: 1.5rem !important;
+    }
+    .audit-trail-section {
+      page-break-before: always !important;
+      break-before: page !important;
+    }
+  }
+</style>
 <div class="container-fluid">
   <div class="card shadow-sm border-0">
     <div class="card-body p-3">
@@ -50,6 +74,121 @@
           </tfoot>
         </table>
       </div>
+
+      {% if print_details and sauda_items %}
+      <!-- Part 2: Detailed Sauda & Invoice Audit Trail (Matching PDF Page 2+) -->
+      <div class="mt-5 audit-trail-section" style="page-break-before: always; break-before: page;">
+        <div class="text-center mb-3">
+          <h5 class="fw-bold mb-1">DETAILED SAUDA & INVOICE CALCULATION AUDIT TRAIL</h5>
+          <p class="text-muted small mb-0">Complete Item & Deduction Breakdown for Broker {{ selected.brokername }}</p>
+        </div>
+
+        {% for etype, master in sauda_items %}
+        <div class="card mb-4 border shadow-none sauda-card" style="page-break-inside: avoid; break-inside: avoid;">
+          <!-- Card Header Banner -->
+          <div class="card-header bg-light py-2">
+            <div class="d-flex justify-content-between align-items-center flex-wrap small">
+              <span class="fw-bold">
+                [{% if etype == 'sale' %}SALE INVOICE{% else %}PURCHASE INVOICE{% endif %}]
+                Inv No: {{ master.invno|default:"-" }} | S. No: {{ master.serial_no|default:"-" }} | Date: {{ master.invdate|date:"d-m-Y" }} | Firm: {{ master.firm.firmname|default:"-" }}
+              </span>
+              <span>
+                Party: {{ master.party.partyname|default:"-" }} | Vehicle: {{ master.vehicleno|default:"-" }} | RST: {{ master.extra|default:"-" }}
+              </span>
+            </div>
+          </div>
+
+          <div class="card-body p-2">
+            <!-- Items Breakdown Table -->
+            <table class="table table-sm table-bordered mb-2" style="font-size: 8.5pt;">
+              <thead class="table-light text-center">
+                <tr>
+                  <th>Lot No</th>
+                  <th>Item</th>
+                  <th>Bora</th>
+                  <th>BN</th>
+                  <th>BO</th>
+                  <th>TBWt</th>
+                  <th>FrkWt</th>
+                  <th>Net Qty</th>
+                  <th>Rate</th>
+                  <th>Amount</th>
+                </tr>
+              </thead>
+              <tbody>
+                {% for d in master.details.all %}
+                <tr>
+                  <td>{{ d.lotno|default:"-" }}</td>
+                  <td>{{ d.item.item_name|default:"" }}</td>
+                  <td class="text-end">{{ d.bora|default:0|floatformat:0 }}</td>
+                  <td class="text-end">{{ d.bn|default:0|floatformat:0 }}</td>
+                  <td class="text-end">{{ d.bo|default:0|floatformat:0 }}</td>
+                  <td class="text-end">{{ d.tbwt|default:0|floatformat:2 }}</td>
+                  <td class="text-end">{{ d.frkwt|default:0|floatformat:2 }}</td>
+                  <td class="text-end">{{ d.qty|default:0|floatformat:2 }}</td>
+                  <td class="text-end">{{ d.rate|default:0|floatformat:2 }}</td>
+                  <td class="text-end">{{ d.amount|default:0|floatformat:2 }}</td>
+                </tr>
+                {% endfor %}
+              </tbody>
+            </table>
+
+            <!-- Deductions & Net Block -->
+            <div class="d-flex justify-content-end">
+              <div style="min-width: 280px; font-size: 9pt;">
+                <div class="d-flex justify-content-between py-1 border-bottom">
+                  <span>Gross Commodity Amount:</span>
+                  <strong>{{ master.totalamt|floatformat:2 }}</strong>
+                </div>
+                {% if master.bora_amt %}
+                <div class="d-flex justify-content-between py-1 border-bottom">
+                  <span>Bora Amount (+):</span>
+                  <span>{{ master.bora_amt|floatformat:2 }}</span>
+                </div>
+                {% endif %}
+                {% if master.batavamt %}
+                <div class="d-flex justify-content-between py-1 border-bottom">
+                  <span>Batav ({{ master.batavpercent|floatformat:2 }}%) (-):</span>
+                  <span>{{ master.batavamt|floatformat:2 }}</span>
+                </div>
+                {% endif %}
+                {% if master.dramt %}
+                <div class="d-flex justify-content-between py-1 border-bottom">
+                  <span>Dalali ({{ master.dr|floatformat:2 }}/Q) {% if etype == 'sale' %}(-){% else %}(+){% endif %}:</span>
+                  <span>{{ master.dramt|floatformat:2 }}</span>
+                </div>
+                {% endif %}
+                {% if master.qi %}
+                <div class="d-flex justify-content-between py-1 border-bottom">
+                  <span>QI (-):</span>
+                  <span>{{ master.qi|floatformat:2 }}</span>
+                </div>
+                {% endif %}
+                {% if master.other %}
+                <div class="d-flex justify-content-between py-1 border-bottom">
+                  <span>Other ({{ master.other_sign|default:"-" }}):</span>
+                  <span>{{ master.other|floatformat:2 }}</span>
+                </div>
+                {% endif %}
+                {% if master.advance %}
+                <div class="d-flex justify-content-between py-1 border-bottom">
+                  <span>Advance ({{ master.advance_sign|default:"-" }}):</span>
+                  <span>{{ master.advance|floatformat:2 }}</span>
+                </div>
+                {% endif %}
+                <div class="d-flex justify-content-between py-1 border-top border-dark fw-bold">
+                  <span>Net Sauda Amount:</span>
+                  <span>{{ master.netamt|floatformat:2 }}</span>
+                </div>
+              </div>
+            </div>
+
+          </div>
+        </div>
+        {% endfor %}
+      </div>
+      {% endif %}
+
       {% else %}
       <div class="text-center text-muted py-4">
         <em>No entries to display.</em>

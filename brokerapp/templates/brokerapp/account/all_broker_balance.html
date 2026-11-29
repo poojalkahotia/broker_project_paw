@@ -35,8 +35,19 @@
       </form>
 
       {% if show_table %}
+      <!-- Quick Instant Filter -->
+      <div class="card mb-3 bg-light border-0">
+        <div class="card-body py-2 px-3 d-flex justify-content-between align-items-center">
+          <div class="input-group input-group-sm" style="max-width: 320px;">
+            <span class="input-group-text bg-white"><i class="bi bi-search"></i></span>
+            <input type="text" id="brokerBalanceSearch" class="form-control" placeholder="Type to filter brokers...">
+          </div>
+          <span class="small text-muted" id="brokerBalanceCount">Showing {{ rows|length }} brokers</span>
+        </div>
+      </div>
+
       <div class="table-responsive">
-        <table class="table table-sm table-bordered align-middle mb-3">
+        <table class="table table-sm table-bordered align-middle mb-3" id="allBrokerBalanceTable">
           <thead class="table-light">
           <tr>
             <th>
@@ -158,4 +169,29 @@
     </div>
   </div>
 </div>
+
+<script>
+document.addEventListener('DOMContentLoaded', function() {
+  const searchInput = document.getElementById('brokerBalanceSearch');
+  if (searchInput) {
+    searchInput.addEventListener('input', function() {
+      const q = this.value.toLowerCase().trim();
+      const rows = document.querySelectorAll('#allBrokerBalanceTable tbody tr');
+      let count = 0;
+      rows.forEach(r => {
+        if (r.cells.length <= 1) return;
+        const text = r.textContent.toLowerCase();
+        if (!q || text.includes(q)) {
+          r.style.display = '';
+          count++;
+        } else {
+          r.style.display = 'none';
+        }
+      });
+      const countEl = document.getElementById('brokerBalanceCount');
+      if (countEl) countEl.textContent = `Showing ${count} brokers`;
+    });
+  }
+});
+</script>
 {% endblock %}

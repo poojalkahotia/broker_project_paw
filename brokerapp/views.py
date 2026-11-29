@@ -1,8 +1,8 @@
 # invapp/views/party_views.py
 
 from django.shortcuts import render, get_object_or_404, redirect
-from brokerapp.forms import PartyForm, BrokerForm, ItemForm, FirmForm 
-from brokerapp.models import HeadParty, Broker, HeadItem ,SaleMaster, SaleDetails ,PurchaseMaster, PurchaseDetails, DailyPage, JamaEntry, NaameEntry, Firm
+from brokerapp.forms import PartyForm, BrokerForm, ItemForm, FirmForm, AwakBookForm 
+from brokerapp.models import HeadParty, Broker, HeadItem ,SaleMaster, SaleDetails ,PurchaseMaster, PurchaseDetails, DailyPage, JamaEntry, NaameEntry, Firm, AwakBook, MultiDeliverySauda, MultiDeliveryItem
 from django.contrib import messages
 from django.contrib.auth.decorators import login_required
 from django.db import transaction
@@ -15,7 +15,7 @@ from django.views.decorators.http import require_POST, require_GET
 from django.views.decorators.csrf import csrf_exempt
 from num2words import num2words
 from django.utils import timezone
-from django.db.models import Sum, Prefetch, F, FloatField, ExpressionWrapper
+from django.db.models import Sum, Prefetch, F, FloatField, ExpressionWrapper, Q
 from django.utils.dateparse import parse_date
 from django.http import HttpResponse
 from django.db.models import ProtectedError
@@ -87,6 +87,45 @@ class PDF(FPDF):
 # -----------------------
 # Helpers
 # -----------------------
+def get_unicode_pdf(orientation="P", unit="mm", format="A4"):
+    from fpdf import FPDF
+    from django.conf import settings
+    import os
+    pdf = FPDF(orientation=orientation, unit=unit, format=format)
+    fonts_dir = os.path.join(settings.BASE_DIR, 'brokerapp', 'static', 'fonts')
+    arial_path = os.path.join(fonts_dir, 'Arial.ttf')
+    arial_b_path = os.path.join(fonts_dir, 'Arial-Bold.ttf')
+    deva_path = os.path.join(fonts_dir, 'NotoSansDevanagari-Regular.ttf')
+
+    # Register CustomArial for full Latin/English/Digits rendering
+    if os.path.exists(arial_path):
+        try:
+            pdf.add_font('CustomArial', '', arial_path)
+            if os.path.exists(arial_b_path):
+                pdf.add_font('CustomArial', 'B', arial_b_path)
+            else:
+                pdf.add_font('CustomArial', 'B', arial_path)
+            pdf.add_font('CustomArial', 'I', arial_path)
+            pdf.add_font('CustomArial', 'BI', arial_path)
+            pdf.set_font('CustomArial', '', 9)
+            pdf.default_font_name = 'CustomArial'
+        except Exception:
+            pdf.set_font('Helvetica', '', 9)
+            pdf.default_font_name = 'Helvetica'
+    else:
+        pdf.set_font('Helvetica', '', 9)
+        pdf.default_font_name = 'Helvetica'
+
+    # Register NotoDeva as secondary font for Devanagari/Hindi if needed
+    if os.path.exists(deva_path):
+        try:
+            pdf.add_font('NotoDeva', '', deva_path)
+            pdf.add_font('NotoDeva', 'B', deva_path)
+        except Exception:
+            pass
+
+    return pdf
+
 def to_decimal(val, default=Decimal('0')):
     """Safe conversion to Decimal."""
     try:
@@ -102,6 +141,7 @@ def apply_sign(amount, sign):
 # Views
 # -----------------------
 
+@login_required
 def sale_form(request, invno=None):
     """
     Render sale form. If invno provided, load sale and its details (scoped to current org).
@@ -120,6 +160,9 @@ def sale_form(request, invno=None):
                 "item_id": d.item.pk,
                 "item_name": d.item.item_name,
                 "bora": float(d.bora),
+                "bora_type": getattr(d, "bora_type", "RETURN") or "RETURN",
+                "bora_rate": float(getattr(d, "bora_rate", 0) or 0),
+                "bora_amt": float(getattr(d, "bora_amt", 0) or 0),
                 "bn": float(d.bn),
                 "bnwt": float(d.bnwt),
                 "bo": float(d.bo),
@@ -141,6 +184,16 @@ def sale_form(request, invno=None):
     next_invno = SaleMaster.objects.filter(org=request.current_org).aggregate(Max("invno"))['invno__max']
     next_invno = (next_invno + 1) if next_invno else 1
 
+    # calculate next suggested serial_no max(serial_no) + 1 if numeric
+    next_serial_no = 1
+    existing_serials = SaleMaster.objects.filter(org=request.current_org).values_list("serial_no", flat=True)
+    numeric_serials = []
+    for s_val in existing_serials:
+        if s_val and str(s_val).strip().isdigit():
+            numeric_serials.append(int(str(s_val).strip()))
+    if numeric_serials:
+        next_serial_no = max(numeric_serials) + 1
+
     # Firms: try to scope to current_org if Firm has org FK, otherwise return all firms
     try:
         # if Firm has 'org' field this will work; otherwise it raises FieldDoesNotExist or similar
@@ -150,8 +203,10 @@ def sale_form(request, invno=None):
     
     context = {
         "sale": sale,
+        "is_edit": bool(invno),
         "sale_items_json": sale_items_json,
         "next_invno": next_invno,
+        "next_serial_no": next_serial_no,
         "today_date": today_date,
         # only current org choices
         "items": HeadItem.objects.filter(org=request.current_org).order_by('item_name'),
@@ -161,10 +216,154 @@ def sale_form(request, invno=None):
     }
     return render(request, "brokerapp/sale.html", context)
 
+
+def render_sale_form_with_preserved_data(request, post_data, error_msg, invno=None, error_field='awakno'):
+    """
+    Re-renders sale.html with request.POST data and items preserved on validation error,
+    preventing user input loss and highlighting error field.
+    """
+    messages.error(request, error_msg)
+
+    # Reconstruct pseudo sale object from POST
+    party_pk = post_data.get("party")
+    broker_pk = post_data.get("broker")
+    firm_pk = post_data.get("firm")
+
+    party_obj = None
+    if party_pk:
+        try:
+            party_obj = HeadParty.objects.filter(pk=party_pk, org=request.current_org).first()
+        except Exception:
+            pass
+
+    broker_obj = None
+    if broker_pk:
+        try:
+            broker_obj = Broker.objects.filter(pk=broker_pk, org=request.current_org).first()
+        except Exception:
+            pass
+
+    firm_obj = None
+    if firm_pk:
+        try:
+            firm_obj = Firm.objects.filter(pk=firm_pk).first()
+        except Exception:
+            pass
+
+    invdate_val = post_data.get("invdate")
+    invdate_obj = None
+    if invdate_val:
+        try:
+            invdate_obj = datetime.strptime(invdate_val, "%Y-%m-%d").date()
+        except Exception:
+            invdate_obj = None
+
+    class PseudoSale:
+        def __init__(self):
+            self.invno = invno if invno else post_data.get("invno", "")
+            self.serial_no = post_data.get("serial_no", "")
+            self.invdate = invdate_obj or date.today()
+            self.awakno = post_data.get("awakno", "")
+            self.vehicleno = post_data.get("vehicleno", "")
+            self.extra = post_data.get("rst_no", "")
+            self.party = party_obj
+            self.broker = broker_obj
+            self.firm = firm_obj
+            self.totalamt = to_decimal(post_data.get("totalamt", 0))
+            self.bora_amt = to_decimal(post_data.get("bora_amt", 0))
+            self.batavpercent = to_decimal(post_data.get("batavpercent", 0))
+            self.batavamt = to_decimal(post_data.get("batavamt", 0))
+            self.dr = to_decimal(post_data.get("dr", 0))
+            self.dramt = to_decimal(post_data.get("dramt", 0))
+            self.qi = to_decimal(post_data.get("qi", 0))
+            self.other = to_decimal(post_data.get("other", 0))
+            self.other_sign = post_data.get("other_sign", "-")
+            self.total = to_decimal(post_data.get("total", 0))
+            self.advance = to_decimal(post_data.get("advance", 0))
+            self.advance_sign = post_data.get("advance_sign", "-")
+            self.netamt = to_decimal(post_data.get("netamt", 0))
+            self.remark = post_data.get("remark", "")
+
+    pseudo_sale = PseudoSale()
+    items_json = post_data.get("items_json") or "[]"
+
+    try:
+        firms_qs = Firm.objects.filter(org=request.current_org).order_by('firmname')
+    except Exception:
+        firms_qs = Firm.objects.all().order_by('firmname')
+
+    context = {
+        "sale": pseudo_sale,
+        "is_edit": bool(invno),
+        "sale_items_json": items_json,
+        "next_invno": post_data.get("invno", 1),
+        "next_serial_no": post_data.get("serial_no", 1),
+        "today_date": post_data.get("invdate", date.today().strftime("%Y-%m-%d")),
+        "items": HeadItem.objects.filter(org=request.current_org).order_by('item_name'),
+        "parties": HeadParty.objects.filter(org=request.current_org).order_by('partyname'),
+        "brokers": Broker.objects.filter(org=request.current_org).order_by('brokername'),
+        "firms": firms_qs,
+        "error_field": error_field,
+    }
+    return render(request, "brokerapp/sale.html", context)
+
+# ===================== AWAK VALIDATION HELPER =====================
+def validate_awak_no(awakno, firm, org, exclude_sale_invno=None, exclude_purchase_invno=None, exclude_multi_delivery_sauda_id=None):
+    """
+    Validates:
+    1. Duplicate prevention: Awak No. cannot already be used by this Firm (in SaleMaster, PurchaseMaster, or MultiDeliveryItem).
+    2. Range validation: If AwakBook ranges are registered for this Firm, Awak No. must fall inside one of them.
+    Returns (is_valid, error_message).
+    """
+    if not awakno or not firm:
+        return True, ""
+
+    awak_str = str(awakno).strip()
+    if not awak_str:
+        return True, ""
+
+    # 1. Duplicate check in SaleMaster
+    sale_qs = SaleMaster.objects.filter(org=org, firm=firm, awakno=awak_str)
+    if exclude_sale_invno:
+        sale_qs = sale_qs.exclude(invno=exclude_sale_invno)
+    if sale_qs.exists():
+        existing = sale_qs.first()
+        return False, f"Awak No. '{awak_str}' is already used for firm '{firm}' in Sale Invoice #{existing.invno}."
+
+    # 1. Duplicate check in PurchaseMaster
+    purch_qs = PurchaseMaster.objects.filter(org=org, firm=firm, awakno=awak_str)
+    if exclude_purchase_invno:
+        purch_qs = purch_qs.exclude(invno=exclude_purchase_invno)
+    if purch_qs.exists():
+        existing = purch_qs.first()
+        return False, f"Awak No. '{awak_str}' is already used for firm '{firm}' in Purchase Invoice #{existing.invno}."
+
+    # 1. Duplicate check in MultiDeliveryItem
+    md_qs = MultiDeliveryItem.objects.filter(sauda__org=org, sauda__firm=firm, awakno=awak_str)
+    if exclude_multi_delivery_sauda_id:
+        md_qs = md_qs.exclude(sauda_id=exclude_multi_delivery_sauda_id)
+    if md_qs.exists():
+        existing_md = md_qs.first()
+        return False, f"Awak No. '{awak_str}' is already used for firm '{firm}' in Multi-Delivery Sauda #{existing_md.sauda.sauda_no}."
+
+    # 2. Registered range validation if AwakBook exists for this firm
+    books = AwakBook.objects.filter(org=org, firm=firm)
+    if books.exists():
+        if not awak_str.isdigit():
+            return False, f"Awak No. must be numeric to match registered Awak Book ranges for firm '{firm}'."
+        num_val = int(awak_str)
+        in_range = any(b.awak_from <= num_val <= b.awak_to for b in books)
+        if not in_range:
+            ranges_str = ", ".join([f"Book {b.book_no} ({b.awak_from}-{b.awak_to})" for b in books])
+            return False, f"Awak No. {num_val} does not fall within any registered Awak Book range for firm '{firm}' ({ranges_str})."
+
+    return True, ""
+
 # ===================== SAVE SALE =====================
 
 
 @transaction.atomic
+@login_required
 def save_sale(request):
     """
     Save a new SaleMaster and its SaleDetails — scoped to current org.
@@ -174,9 +373,17 @@ def save_sale(request):
 
     try:
         invno = request.POST.get("invno")
+        serial_no = request.POST.get("serial_no", "").strip()
+        if not serial_no:
+            messages.error(request, "Serial No (S. No.) is mandatory. Please enter the receipt serial number.")
+            return redirect("sale_form_new")
+
         invdate_str = request.POST.get("invdate")
         invdate = datetime.strptime(invdate_str, "%Y-%m-%d").date() if invdate_str else date.today()
         awakno = request.POST.get("awakno", "").strip()
+        if not awakno:
+            messages.error(request, "Awak Number is mandatory. Please enter Awak Number before saving.")
+            return redirect("sale_form_new")
         extra = request.POST.get("rst_no", "").strip()
         party_pk = request.POST.get("party")
         broker_pk = request.POST.get("broker")
@@ -204,18 +411,20 @@ def save_sale(request):
         # dr = to_decimal(request.POST.get("dr", 0))
         # dramt = (total_amt * dr / Decimal("100")).quantize(Decimal("0.01"))
         dr = to_decimal(request.POST.get("dr", 0))
-        dramt = to_decimal(request.POST.get("dramt", 0))
+        dramt = abs(to_decimal(request.POST.get("dramt", 0)))
         
+        bora_amt = to_decimal(request.POST.get("bora_amt", 0))
         qi = to_decimal(request.POST.get("qi", 0))
         other = to_decimal(request.POST.get("other", 0))
         other_sign = request.POST.get("other_sign", "-")
         advance = to_decimal(request.POST.get("advance", 0))
         advance_sign = request.POST.get("advance_sign", "-")
 
+        # In Sale: Batav is deducted (- batavamt) & Dalali is deducted (- dramt)
         if other_sign == "+":
-            total = (total_amt + batavamt + dramt - qi + other).quantize(Decimal("0.01"))
+            total = (total_amt + bora_amt - batavamt - dramt - qi + other).quantize(Decimal("0.01"))
         else:
-            total = (total_amt + batavamt + dramt - qi - other).quantize(Decimal("0.01"))
+            total = (total_amt + bora_amt - batavamt - dramt - qi - other).quantize(Decimal("0.01"))
 
         if advance_sign == "+":
             netamt = (total + advance).quantize(Decimal("0.01"))
@@ -236,9 +445,15 @@ def save_sale(request):
             else:
                 firm = get_object_or_404(Firm, pk=firm_pk)
 
+        # Awak validation
+        valid_awak, awak_err = validate_awak_no(awakno, firm, request.current_org)
+        if not valid_awak:
+            return render_sale_form_with_preserved_data(request, request.POST, awak_err, error_field='awakno')
+
         # Create SaleMaster
         sale = SaleMaster.objects.create(
             invno=invno,
+            serial_no=serial_no,
             org=request.current_org,
             created_by=request.user,
             invdate=invdate,
@@ -249,6 +464,7 @@ def save_sale(request):
             vehicleno=vehicleno,
             extra=extra,
             totalamt=total_amt.quantize(Decimal("0.01")),
+            bora_amt=bora_amt,
             batavpercent=batavpercent,
             batavamt=batavamt,
             
@@ -278,17 +494,31 @@ def save_sale(request):
                 final_wt = max(partywt, millwt)
             else:
                 final_wt = partywt or millwt
+            bora_val = to_decimal(it.get("bora", 0))
+            bn_val = to_decimal(it.get("bn", 0))
+            b_type = (it.get("bora_type") or "RETURN").upper()
+            if b_type not in ("RETURN", "PURCHASE"):
+                b_type = "RETURN"
+            b_rate = to_decimal(it.get("bora_rate", 0)) if b_type == "PURCHASE" else Decimal("0")
+            b_amt = (bora_val * b_rate) if b_type == "PURCHASE" else Decimal("0")
+
+            item_amount = to_decimal(it.get("amt", 0))
+
             SaleDetails.objects.create(
                 salemaster=sale,
                 item=item_obj,
-                bora=to_decimal(it.get("bora", 0)),
-                bn=to_decimal(it.get("bn", 0)),
+                bora=bora_val,
+                bora_type=b_type,
+                bora_rate=b_rate,
+                bora_amt=b_amt,
+                bn=bn_val,
                 bnwt=to_decimal(it.get("bnwt", 0)),
                 bo=to_decimal(it.get("bo", 0)),
                 bowt=to_decimal(it.get("bowt", 0)),
                 tbwt=to_decimal(it.get("tbwt", 0)),
                 qty=to_decimal(it.get("qty", 0)),
                 rate=to_decimal(it.get("rate", 0)),
+                amount=item_amount,
                 
                 partywt=partywt,
                 millwt=millwt,
@@ -458,6 +688,7 @@ def save_sale(request):
 
 
 @transaction.atomic
+@login_required
 def update_sale(request, invno):
     sale = get_object_or_404(SaleMaster, invno=invno, org=request.current_org)
 
@@ -467,9 +698,17 @@ def update_sale(request, invno):
     try:
         # ---------- HEADER FIELDS ----------
         invno = request.POST.get("invno")
+        serial_no = request.POST.get("serial_no", "").strip()
+        if not serial_no:
+            messages.error(request, "Serial No (S. No.) is mandatory. Please enter the receipt serial number.")
+            return redirect('sale_form_update', invno=invno)
+
         invdate_str = request.POST.get("invdate")
         invdate = datetime.strptime(invdate_str, "%Y-%m-%d").date() if invdate_str else sale.invdate
         awakno = request.POST.get("awakno", "").strip()
+        if not awakno:
+            messages.error(request, "Awak Number is mandatory. Please enter Awak Number before saving.")
+            return redirect('sale_form_update', invno=invno)
         party_pk = request.POST.get("party")
         broker_pk = request.POST.get("broker")
         vehicleno = request.POST.get("vehicleno", "").strip()
@@ -490,18 +729,20 @@ def update_sale(request, invno):
         batavpercent = to_decimal(request.POST.get("batavpercent", 0))
         batavamt = to_decimal(request.POST.get("batavamt", 0))
         dr = to_decimal(request.POST.get("dr", 0))
-        dramt = to_decimal(request.POST.get("dramt", 0))
+        dramt = abs(to_decimal(request.POST.get("dramt", 0)))
        
+        bora_amt = to_decimal(request.POST.get("bora_amt", 0))
         qi = to_decimal(request.POST.get("qi", 0))
         other = to_decimal(request.POST.get("other", 0))
         other_sign = request.POST.get("other_sign", "-")
         advance = to_decimal(request.POST.get("advance", 0))
         advance_sign = request.POST.get("advance_sign", "-")
 
+        # In Sale: Batav is deducted (- batavamt) & Dalali is deducted (- dramt)
         if other_sign == "+":
-            total = (total_amt + batavamt + dramt - qi + other).quantize(Decimal("0.01"))
+            total = (total_amt + bora_amt - batavamt - dramt - qi + other).quantize(Decimal("0.01"))
         else:
-            total = (total_amt + batavamt + dramt - qi - other).quantize(Decimal("0.01"))
+            total = (total_amt + bora_amt - batavamt - dramt - qi - other).quantize(Decimal("0.01"))
 
         if advance_sign == "+":
             netamt = (total + advance).quantize(Decimal("0.01"))
@@ -521,8 +762,14 @@ def update_sale(request, invno):
             else:
                 firm = get_object_or_404(Firm, pk=firm_pk)
 
+        # Awak validation
+        valid_awak, awak_err = validate_awak_no(awakno, firm, request.current_org, exclude_sale_invno=sale.invno)
+        if not valid_awak:
+            return render_sale_form_with_preserved_data(request, request.POST, awak_err, invno=sale.invno, error_field='awakno')
+
         # ---------- UPDATE HEADER ----------
         sale.invno = invno
+        sale.serial_no = serial_no
         sale.invdate = invdate
         sale.awakno = awakno
         sale.party = party
@@ -530,6 +777,7 @@ def update_sale(request, invno):
         sale.vehicleno = vehicleno
         sale.extra = extra
         sale.totalamt = total_amt.quantize(Decimal("0.01"))
+        sale.bora_amt = bora_amt
         sale.batavpercent = batavpercent
         sale.batavamt = batavamt
         sale.dr = dr
@@ -560,17 +808,32 @@ def update_sale(request, invno):
                 final_wt = max(partywt, millwt)
             else:
                 final_wt = partywt or millwt
+
+            bora_val = to_decimal(it.get("bora", 0))
+            bn_val = to_decimal(it.get("bn", 0))
+            b_type = (it.get("bora_type") or "RETURN").upper()
+            if b_type not in ("RETURN", "PURCHASE"):
+                b_type = "RETURN"
+            b_rate = to_decimal(it.get("bora_rate", 0)) if b_type == "PURCHASE" else Decimal("0")
+            b_amt = (bora_val * b_rate) if b_type == "PURCHASE" else Decimal("0")
+
+            item_amount = to_decimal(it.get("amt", 0))
+
             SaleDetails.objects.create(
                 salemaster=sale,
                 item=item_obj,
-                bora=to_decimal(it.get("bora", 0)),
-                bn=to_decimal(it.get("bn", 0)),
+                bora=bora_val,
+                bora_type=b_type,
+                bora_rate=b_rate,
+                bora_amt=b_amt,
+                bn=bn_val,
                 bnwt=to_decimal(it.get("bnwt", 0)),
                 bo=to_decimal(it.get("bo", 0)),
                 bowt=to_decimal(it.get("bowt", 0)),
                 tbwt=to_decimal(it.get("tbwt", 0)),
                 qty=to_decimal(it.get("qty", 0)),
                 rate=to_decimal(it.get("rate", 0)),
+                amount=item_amount,
                
                 partywt=partywt,
                 millwt=millwt,
@@ -727,6 +990,7 @@ def update_sale(request, invno):
         "today_date": date.today(),
     })
 
+@login_required
 def sale_data_view(request):
     """List of sales (scoped to current org) with column sorting."""
 
@@ -755,6 +1019,7 @@ def sale_data_view(request):
     })
 
 
+@login_required
 def delete_sale(request, invno):
     sale = get_object_or_404(SaleMaster, invno=invno, org=request.current_org)
     sale.delete()
@@ -764,6 +1029,7 @@ def delete_sale(request, invno):
 
 
 
+@login_required
 def sale_report(request):
     start_date = request.GET.get("start_date")
     end_date = request.GET.get("end_date")
@@ -942,6 +1208,7 @@ def sale_report(request):
     return render(request, "brokerapp/sale_report.html", context)
 
 # ===================== PDF (FPDF) =====================
+@login_required
 def sale_report_pdf(request):
     """
     Generate Sale Report PDF (FPDF) using current filters.
@@ -958,7 +1225,7 @@ def sale_report_pdf(request):
     sales = (
         SaleMaster.objects
         .filter(org=request.current_org)
-        .select_related("broker", "firm")   # firm selected for template/pdf access
+        .select_related("party", "broker", "firm")   # party and firm selected for template/pdf access
         .prefetch_related(Prefetch("details", queryset=SaleDetails.objects.select_related("item")))
     )
     if start_date:
@@ -990,12 +1257,12 @@ def sale_report_pdf(request):
         def group_key(s): return (s.invdate, s.firm.firmname if s.firm else "")
 
     # --- FPDF setup ---
-    pdf = FPDF(orientation="P", unit="mm", format="A4")
+    pdf = get_unicode_pdf(orientation="L", unit="mm", format="A4")
     pdf.set_auto_page_break(auto=True, margin=12)
     pdf.add_page()
-    pdf.set_font("Helvetica", "B", 12)
+    pdf.set_font(getattr(pdf, "default_font_name", "Helvetica"), "B", 13)
     pdf.cell(0, 8, "Sale Report", ln=1, align="C")
-    pdf.set_font("Helvetica", "", 9)
+    pdf.set_font(getattr(pdf, "default_font_name", "Helvetica"), "", 9)
     hdr = f"From {start_date} To {end_date} | Generated: {timezone.now().strftime('%d-%m-%Y %I:%M %p')}"
     pdf.cell(0, 6, hdr, ln=1, align="C")
     pdf.ln(2)
@@ -1011,36 +1278,76 @@ def sale_report_pdf(request):
     def cellR(w, h, txt, **kw):
         """right-aligned numeric cell"""
         pdf.cell(w, h, txt, align="R", **kw)
+
+    def fit_text(txt, max_w, padding=2.0):
+        """Ensure text never overflows max_w in FPDF by trimming and appending ellipsis"""
+        s = "" if txt is None else str(txt).strip()
+        target_w = max_w - padding
+        if pdf.get_string_width(s) <= target_w:
+            return s
+        while len(s) > 1 and pdf.get_string_width(s + "...") > target_w:
+            s = s[:-1]
+        return s + "..." if s else ""
     # -----------------------------------------
 
     # headers
     def draw_invoice_header():
-        pdf.set_fill_color(230, 240, 255)
-        pdf.set_font("Helvetica", "B", 9)
-        # widths adjusted to include Firm column
+        pdf.set_fill_color(225, 235, 250)
+        pdf.set_draw_color(180, 195, 215)
+        pdf.set_line_width(0.2)
+        pdf.set_font(getattr(pdf, "default_font_name", "Helvetica"), "B", 8.5)
+        # Landscape A4 width: 297mm - 20mm margins = 277mm printable width
+        # Invoice No (14), S.No (14), Date (18), Party (50), Broker (45), Firm (45), Total (18), Batav (15), DR (15), Other (15), Adv (14), Net (19) = 277mm
         cols = [
-            ("Inv No", 16), ("Date", 20), ("Broker", 30), ("Firm", 30),
-            ("Total", 18), ("Batav", 18), ("DR", 14),
-            ("Other", 14), ("Adv", 14), ("Net", 18),
+            ("Inv No", 14), ("S.No", 14), ("Date", 18), ("Party", 50), ("Broker", 45), ("Firm", 45),
+            ("Total Amt", 18), ("Batav", 15), ("DR", 15),
+            ("Other", 15), ("Adv", 14), ("Net", 19),
         ]
         for text, w in cols:
             pdf.cell(w, 7, text, border=1, align="C", fill=True)
         pdf.ln(7)
-        pdf.set_font("Helvetica", "", 9)
+        pdf.set_font(getattr(pdf, "default_font_name", "Helvetica"), "", 8.5)
+
+    # Pre-scan details to dynamically determine which detail columns are actually needed
+    all_details = []
+    for s in sales:
+        all_details.extend(list(s.details.all()))
+
+    has_tbwt = any(float(getattr(d, 'tbwt', 0) or 0) > 0 for d in all_details)
+    has_frk = any(float(getattr(d, 'frkwt', 0) or 0) > 0 for d in all_details)
+    has_diff = any(float(getattr(d, 'diffwt', 0) or 0) > 0 for d in all_details)
+    has_lot = any(bool(getattr(d, 'lotno', None) and str(d.lotno).strip()) for d in all_details)
+
+    # Build dynamic detail columns based on actual data
+    detail_cols = []
+    fixed_detail_cols = [("Bora", 26, "R")]
+    if has_tbwt:
+        fixed_detail_cols.append(("TBWt", 22, "R"))
+    fixed_detail_cols.extend([
+        ("Net Qty", 28, "R"),
+        ("Rate", 26, "R"),
+        ("Amount", 32, "R")
+    ])
+    if has_frk:
+        fixed_detail_cols.append(("FrkWt", 24, "R"))
+    if has_diff:
+        fixed_detail_cols.append(("Diff Wt", 22, "R"))
+    if has_lot:
+        fixed_detail_cols.append(("Lot No", 24, "C"))
+
+    sum_fixed_w = sum(w for _, w, _ in fixed_detail_cols)
+    item_col_w = 277 - sum_fixed_w
+    detail_cols.append(("Item", item_col_w, "L"))
+    detail_cols.extend(fixed_detail_cols)
 
     def draw_detail_header():
-        pdf.set_fill_color(245, 245, 245)
-        pdf.set_font("Helvetica", "B", 8)
-        # Adjusted widths to include FrkWt column
-        cols = [
-            ("Item", 40), ("Bora", 14), ("TBWt", 14),
-            ("Qty", 12), ("Rate", 14), ("Amount", 20),
-            ("PWt", 14), ("MWt", 14), ("FrkWt", 12), ("DWt", 12), ("Lot", 12),
-        ]
-        for text, w in cols:
-            pdf.cell(w, 6, text, border=1, align="C", fill=True)
+        pdf.set_fill_color(240, 244, 250)
+        pdf.set_draw_color(200, 212, 228)
+        pdf.set_font(getattr(pdf, "default_font_name", "Helvetica"), "B", 8)
+        for text, w, align in detail_cols:
+            pdf.cell(w, 6, text, border=1, align=align if align != "L" else "C", fill=True)
         pdf.ln(6)
-        pdf.set_font("Helvetica", "", 8)
+        pdf.set_font(getattr(pdf, "default_font_name", "Helvetica"), "", 8)
 
     current_group = None
     draw_invoice_header()
@@ -1049,58 +1356,77 @@ def sale_report_pdf(request):
         key = group_key(s)
         if current_group is None or key != current_group:
             # group band
-            pdf.set_font("Helvetica", "B", 9)
+            pdf.set_font(getattr(pdf, "default_font_name", "Helvetica"), "B", 9)
             if report_type == "date":
                 grp_txt = f"Group: {key[0].strftime('%d-%m-%Y')}"
             elif report_type == "broker":
-                grp_txt = f"Group: {key[0].strftime('%d-%m-%Y')} - {key[1] or 'No Broker'}"
+                grp_txt = f"Group: {key[0].strftime('%d-%m-%Y')}  |  Broker: {key[1] or 'No Broker'}"
             else:  # firm grouping
-                grp_txt = f"Group: {key[0].strftime('%d-%m-%Y')} - {key[1] or 'No Firm'}"
+                grp_txt = f"Group: {key[0].strftime('%d-%m-%Y')}  |  Firm: {key[1] or 'No Firm'}"
             pdf.ln(2)
-            pdf.set_fill_color(235, 235, 235)
-            pdf.cell(0, 6, grp_txt, ln=1, fill=True)
-            pdf.set_font("Helvetica", "", 9)
+            pdf.set_fill_color(230, 235, 245)
+            pdf.cell(0, 6, f"  {grp_txt}", ln=1, fill=True)
+            pdf.set_font(getattr(pdf, "default_font_name", "Helvetica"), "", 8.5)
             current_group = key
 
-        # invoice header row: text left, numbers right
-        pdf.cell(16, 7, str(s.invno), border=1, align="C")
-        pdf.cell(20, 7, s.invdate.strftime("%d-%m-%Y"), border=1, align="C")
-        pdf.cell(30, 7, (s.broker.brokername if s.broker else "")[:28], border=1, align="L")
-        pdf.cell(30, 7, (s.firm.firmname if getattr(s, "firm", None) else "")[:28], border=1, align="L")
+        # invoice header row: text left, numbers right (sum: 277mm)
+        pdf.set_draw_color(180, 195, 215)
+        pdf.cell(14, 7, str(s.invno), border=1, align="C")
+        pdf.cell(14, 7, str(getattr(s, 'serial_no', '') or ''), border=1, align="C")
+        pdf.cell(18, 7, s.invdate.strftime("%d-%m-%Y"), border=1, align="C")
+        party_name = fit_text(s.party.partyname if getattr(s, "party", None) else "", 50)
+        broker_name = fit_text(s.broker.brokername if s.broker else "", 45)
+        firm_name = fit_text(s.firm.firmname if getattr(s, "firm", None) else "", 45)
+        pdf.cell(50, 7, f" {party_name}", border=1, align="L")
+        pdf.cell(45, 7, f" {broker_name}", border=1, align="L")
+        pdf.cell(45, 7, f" {firm_name}", border=1, align="L")
         cellR(18, 7, fmt2(s.totalamt), border=1)
-        cellR(18, 7, fmt2(s.batavamt), border=1)
-        cellR(14, 7, fmt2(s.dramt), border=1)
-        cellR(14, 7, fmt2(s.other), border=1)
+        cellR(15, 7, fmt2(s.batavamt), border=1)
+        cellR(15, 7, fmt2(s.dramt), border=1)
+        cellR(15, 7, fmt2(s.other), border=1)
         cellR(14, 7, fmt2(s.advance), border=1)
-        cellR(18, 7, fmt2(s.netamt), border=1)
+        cellR(19, 7, fmt2(s.netamt), border=1)
+
         pdf.ln(7)
 
-        # details
+        # details (sum: 277mm)
         draw_detail_header()
+        pdf.set_draw_color(215, 220, 230)
         for d in s.details.all():
-            pdf.cell(40, 6, (d.item.item_name or "")[:28], border=1, align="L")
-            cellR(14, 6, fmt2(d.bora), border=1)
-            cellR(14, 6, fmt2(d.tbwt), border=1)
-            cellR(12, 6, fmt2(d.qty), border=1)
-            cellR(14, 6, fmt2(d.rate), border=1)
-            cellR(20, 6, fmt2(d.amount), border=1)
-            cellR(14, 6, fmt2(d.partywt), border=1)
-            cellR(14, 6, fmt2(d.millwt), border=1)
-            # FrkWt column
-            cellR(12, 6, fmt2(getattr(d, "frkwt", 0)), border=1)
-            cellR(12, 6, fmt2(d.diffwt), border=1)
-            pdf.cell(12, 6, (d.lotno or "")[:8], border=1, align="C")
+            for text, w, align in detail_cols:
+                if text == "Item":
+                    item_lbl = fit_text(d.item.item_name if getattr(d, 'item', None) else '', w)
+                    pdf.cell(w, 6, f" {item_lbl}", border=1, align="L")
+                elif text == "Bora":
+                    cellR(w, 6, fmt2(d.bora), border=1)
+                elif text == "TBWt":
+                    cellR(w, 6, fmt2(d.tbwt), border=1)
+                elif text == "Net Qty":
+                    cellR(w, 6, fmt2(d.qty), border=1)
+                elif text == "Rate":
+                    cellR(w, 6, fmt2(d.rate), border=1)
+                elif text == "Amount":
+                    cellR(w, 6, fmt2(d.amount), border=1)
+                elif text == "FrkWt":
+                    cellR(w, 6, fmt2(getattr(d, "frkwt", 0)), border=1)
+                elif text == "Diff Wt":
+                    cellR(w, 6, fmt2(d.diffwt), border=1)
+                elif text == "Lot No":
+                    lot_lbl = fit_text(d.lotno or "", w)
+                    pdf.cell(w, 6, lot_lbl, border=1, align="C")
             pdf.ln(6)
 
-    # overall totals
+    # overall totals - Formatted in an executive grid card container
+    sales_list = list(sales)
     overall = sales.aggregate(
         total_totalamt=Sum("totalamt"),
         total_batavamt=Sum("batavamt"),
         total_dramt=Sum("dramt"),
-        total_other=Sum("other"),
-        total_advance=Sum("advance"),
         total_netamt=Sum("netamt"),
     )
+    tot_other = sum((s.other if getattr(s, 'other_sign', '-') == '+' else -s.other) for s in sales_list)
+    tot_advance = sum((s.advance if getattr(s, 'advance_sign', '-') == '+' else -s.advance) for s in sales_list)
+
     overall_tbwt = SaleDetails.objects.filter(salemaster__in=sales).aggregate(
         total_tbwt=Sum("tbwt")
     )["total_tbwt"] or 0
@@ -1108,22 +1434,65 @@ def sale_report_pdf(request):
         total_frkwt=Sum("frkwt")
     )["total_frkwt"] or 0
 
-    pdf.ln(2)
-    pdf.set_font("Helvetica", "B", 10)
-    pdf.cell(0, 7, "Overall Totals", ln=1)
-    pdf.set_font("Helvetica", "", 9)
-    lines = [
-        f"Total Amt: {fmt2(overall['total_totalamt'] or 0)}",
-        f"Batav Amt: {fmt2(overall['total_batavamt'] or 0)}",
-        f"DR Amt: {fmt2(overall['total_dramt'] or 0)}",
-        f"Other: {fmt2(overall['total_other'] or 0)}",
-        f"Advance: {fmt2(overall['total_advance'] or 0)}",
-        f"Total TBWt: {fmt2(overall_tbwt)}",
-        f"Total FrkWt: {fmt2(overall_frkwt)}",
-        f"Net Amt: {fmt2(overall['total_netamt'] or 0)}",
+    # Ensure page break if bottom summary cards cannot fit
+    if pdf.get_y() > 165:
+        pdf.add_page()
+    else:
+        pdf.ln(4)
+
+    # Summary Container
+    pdf.set_font(getattr(pdf, "default_font_name", "Helvetica"), "B", 10)
+    pdf.cell(0, 6, "Report Financial & Weight Summary", ln=1)
+    pdf.ln(1)
+
+    cards = [
+        ("Gross Total Amount", fmt2(overall['total_totalamt'] or 0)),
+        ("Batav Deduction", fmt2(overall['total_batavamt'] or 0)),
+        ("DR / Brokerage", fmt2(overall['total_dramt'] or 0)),
+        ("Net Amount Payable/Receivable", fmt2(overall['total_netamt'] or 0)),
+        ("Other Charges (+/-)", fmt2(tot_other)),
+        ("Advance Paid / Recd", fmt2(tot_advance)),
+        ("Total TBWt (Tare Wt)", fmt2(overall_tbwt)),
+        ("Total FrkWt (Freight Wt)", fmt2(overall_frkwt)),
     ]
-    for line in lines:
-        pdf.cell(0, 6, line, ln=1)
+
+    card_w = 69.25
+    card_h = 13
+    y_start_cards = pdf.get_y()
+    for idx, (label, val) in enumerate(cards):
+        r_i = idx // 4
+        c_i = idx % 4
+        bx = 10 + c_i * card_w
+        by = y_start_cards + r_i * (card_h + 2)
+
+        pdf.set_xy(bx, by)
+        is_net = (idx == 3)
+        if is_net:
+            pdf.set_fill_color(235, 245, 255)
+            pdf.set_draw_color(120, 160, 220)
+        else:
+            pdf.set_fill_color(248, 250, 252)
+            pdf.set_draw_color(210, 220, 235)
+
+        pdf.rect(bx, by, card_w - 2, card_h, style='DF')
+
+        # Label
+        pdf.set_xy(bx + 2, by + 1.5)
+        pdf.set_font(getattr(pdf, "default_font_name", "Helvetica"), "", 7.5)
+        pdf.set_text_color(100, 115, 130)
+        pdf.cell(card_w - 6, 4, label, 0, 0, "L")
+
+        # Value
+        pdf.set_xy(bx + 2, by + 6)
+        pdf.set_font(getattr(pdf, "default_font_name", "Helvetica"), "B", 9.5)
+        if is_net:
+            pdf.set_text_color(10, 70, 160)
+        else:
+            pdf.set_text_color(20, 30, 45)
+        pdf.cell(card_w - 6, 5, val, 0, 0, "R")
+
+    pdf.set_text_color(0, 0, 0)
+    pdf.set_xy(10, y_start_cards + 2 * (card_h + 2) + 2)
 
     # finalize (bytes -> HttpResponse)
         # finalize (bytes/str -> HttpResponse) — robust for different fpdf versions
@@ -1144,6 +1513,210 @@ def sale_report_pdf(request):
     return resp
 
 
+@login_required
+def sale_invoice_pdf(request, invno):
+    """
+    Generate professional printable A4 PDF for SaleMaster #invno and its items.
+    """
+    sale = get_object_or_404(
+        SaleMaster.objects.select_related("party", "broker", "firm", "org"),
+        invno=invno,
+        org=request.current_org
+    )
+    details = SaleDetails.objects.filter(salemaster=sale).select_related("item")
+
+    pdf = get_unicode_pdf(orientation="P", unit="mm", format="A4")
+    font_name = getattr(pdf, "default_font_name", "Helvetica")
+    pdf.set_auto_page_break(auto=True, margin=15)
+    pdf.set_margins(15, 15, 15)
+    pdf.add_page()
+
+    # Top org / header
+    org_name = getattr(sale.org, "name", str(sale.org)) if sale.org else "INVOICE"
+    pdf.set_font(font_name, "B", 16)
+    pdf.cell(0, 8, str(org_name), ln=1)
+
+    pdf.set_font(font_name, "B", 11)
+    pdf.cell(0, 6, "SALE INVOICE", ln=1)
+    pdf.ln(2)
+
+    # Invoice meta box
+    pdf.set_font(font_name, "", 9)
+    pdf.cell(24, 6, "Invoice No:", 0, 0)
+    pdf.set_font(font_name, "B", 9)
+    pdf.cell(26, 6, str(sale.invno), 0, 0)
+    pdf.set_font(font_name, "", 9)
+    pdf.cell(16, 6, "S. No:", 0, 0)
+    pdf.set_font(font_name, "B", 9)
+    pdf.cell(26, 6, str(sale.serial_no or "-"), 0, 0)
+    pdf.set_font(font_name, "", 9)
+    pdf.cell(16, 6, "Date:", 0, 0)
+    pdf.set_font(font_name, "B", 9)
+    pdf.cell(0, 6, sale.invdate.strftime("%d-%m-%Y") if sale.invdate else "-", 0, 1)
+
+    def draw_meta_row(label_left, val_left, label_right, val_right, left_val_w=66, right_lbl_w=20):
+        start_y = pdf.get_y()
+        start_x = 15
+        lbl_w = 24
+
+        # Left label
+        pdf.set_xy(start_x, start_y)
+        pdf.set_font(font_name, "", 9)
+        pdf.cell(lbl_w, 5, label_left, 0, 0)
+
+        # Left value (multi-line dynamic wrapping)
+        pdf.set_font(font_name, "B", 9)
+        x_val = start_x + lbl_w
+        pdf.set_xy(x_val, start_y)
+        pdf.multi_cell(left_val_w, 4.5, str(val_left or "-"), border=0, align="L")
+        end_y_left = pdf.get_y()
+
+        # Right label & value
+        x_right = x_val + left_val_w + 2
+        pdf.set_xy(x_right, start_y)
+        pdf.set_font(font_name, "", 9)
+        pdf.cell(right_lbl_w, 5, label_right, 0, 0)
+        pdf.set_font(font_name, "B", 9)
+        val_right_w = pdf.w - 15 - (x_right + right_lbl_w)
+        pdf.multi_cell(val_right_w, 4.5, str(val_right or "-"), border=0, align="L")
+        end_y_right = pdf.get_y()
+
+        next_y = max(end_y_left, end_y_right, start_y + 5.5) + 0.8
+        pdf.set_xy(start_x, next_y)
+        return next_y
+
+    party_name = sale.party.partyname if sale.party else "-"
+    veh_no = sale.vehicleno or "-"
+    firm_name = sale.firm.firmname if sale.firm else "-"
+    broker_name = sale.broker.brokername if sale.broker else "-"
+
+    draw_meta_row("Party:", party_name, "Vehicle:", veh_no)
+    draw_meta_row("Firm:", firm_name, "Broker:", broker_name)
+
+    if getattr(sale, "awakno", None):
+        pdf.set_font(font_name, "", 9)
+        pdf.cell(24, 6, "Awak No:", 0, 0)
+        pdf.set_font(font_name, "B", 9)
+        pdf.cell(40, 6, str(sale.awakno), 0, 0)
+    if getattr(sale, "extra", None):
+        pdf.set_font(font_name, "", 9)
+        pdf.cell(20, 6, "RST No:", 0, 0)
+        pdf.set_font(font_name, "B", 9)
+        pdf.cell(0, 6, str(sale.extra), 0, 1)
+    elif getattr(sale, "awakno", None):
+        pdf.ln(6)
+
+    pdf.ln(2)
+
+    # Pre-scan details to determine column visibility
+    details_list = list(details)
+    has_lot = any(bool(getattr(d, 'lotno', None) and str(d.lotno).strip() and str(d.lotno).strip() != '-') for d in details_list)
+    has_bn = any(float(getattr(d, 'bn', 0) or 0) > 0 for d in details_list)
+    has_bo = any(float(getattr(d, 'bo', 0) or 0) > 0 for d in details_list)
+    has_tbwt = any(float(getattr(d, 'tbwt', 0) or 0) > 0 for d in details_list)
+
+    # Base printable width: 180mm (A4 width 210 - 30 margins)
+    # Dynamically build columns and allocate width cleanly
+    col_defs = []
+    if has_lot:
+        col_defs.append(("Lot No", 22, "L", lambda d: str(d.lotno or "-")))
+    col_defs.append(("Item", 45, "L", lambda d: str(d.item.item_name if d.item else "")))
+    col_defs.append(("Bora", 18, "R", lambda d: (f"{d.bora:.0f} (0.58)" if getattr(d, 'bora_type', 'RETURN') == 'PURCHASE' and float(getattr(d, 'bnwt', 0) or 0.58) == 0.58 else (f"{d.bora:.0f} ({float(getattr(d, 'bnwt', 0)):.2f})" if getattr(d, 'bora_type', 'RETURN') == 'PURCHASE' else f"{d.bora:.0f}"))))
+    if has_bn:
+        col_defs.append(("BN", 15, "R", lambda d: f"{d.bn:.0f}"))
+    if has_bo:
+        col_defs.append(("BO", 15, "R", lambda d: f"{d.bo:.0f}"))
+    if has_tbwt:
+        col_defs.append(("TBWt", 18, "R", lambda d: f"{d.tbwt:.2f}"))
+    col_defs.append(("Net Qty", 25, "R", lambda d: f"{d.qty:.2f}"))
+    col_defs.append(("Rate", 22, "R", lambda d: f"{d.rate:.2f}"))
+    col_defs.append(("Amount", 28, "R", lambda d: f"{d.amount:.2f}"))
+
+    # Scale column widths proportionally to exactly 180mm
+    total_w = sum(w for _, w, _, _ in col_defs)
+    widths = [round((w / total_w) * 180.0, 1) for _, w, _, _ in col_defs]
+    diff = 180.0 - sum(widths)
+    widths[-1] = round(widths[-1] + diff, 1)
+
+    pdf.set_fill_color(230, 240, 255)
+    pdf.set_draw_color(180, 195, 215)
+    pdf.set_line_width(0.2)
+    pdf.set_font(font_name, "B", 8.5)
+    for i, (h, _, _, _) in enumerate(col_defs):
+        pdf.cell(widths[i], 7, h, border=1, align="C", fill=True)
+    pdf.ln(7)
+
+    # Table rows
+    pdf.set_font(font_name, "", 8.5)
+    for d in details_list:
+        for i, (_, _, align, val_func) in enumerate(col_defs):
+            pdf.cell(widths[i], 6, val_func(d), border=1, align=align)
+        pdf.ln(6)
+
+    pdf.ln(4)
+
+    # Totals block on right side
+    right_x = pdf.w - 15 - 85
+    pdf.set_x(right_x)
+
+    lines = [
+        ("Gross Amount", f"{sale.totalamt:.2f}"),
+    ]
+    batav_val = getattr(sale, 'batavamt', 0) or 0
+    if batav_val:
+        lines.append((f"Batav ({sale.batavpercent:.2f}%) (-)", f"{batav_val:.2f}"))
+    if getattr(sale, 'bora_amt', 0):
+        # Build breakdown text if available
+        purchase_items = [d for d in details if getattr(d, 'bora_type', 'RETURN') == 'PURCHASE' and getattr(d, 'bora_amt', 0)]
+        if len(purchase_items) == 1:
+            pi = purchase_items[0]
+            bora_label = f"Bora Amount ({pi.bora_rate:.2f} x {pi.bn:.0f}) (+)"
+        elif len(purchase_items) > 1:
+            tot_bn = sum(getattr(d, 'bn', 0) for d in purchase_items)
+            avg_rate = (sale.bora_amt / tot_bn) if tot_bn else Decimal('0')
+            bora_label = f"Bora Amount ({avg_rate:.2f} x {tot_bn:.0f}) (+)"
+        else:
+            bora_label = "Bora Amount (+)"
+        lines.append((bora_label, f"{sale.bora_amt:.2f}"))
+    dr_val = getattr(sale, 'dramt', 0) or 0
+    if dr_val:
+        lines.append((f"Dalali ({sale.dr:.2f}/Q) (-)", f"{dr_val:.2f}"))
+    qi_val = getattr(sale, 'qi', 0) or 0
+    if qi_val:
+        lines.append(("Per Lot Expenses (-)", f"{qi_val:.2f}"))
+    other_val = getattr(sale, 'other', 0) or 0
+    if other_val:
+        lines.append((f"Other ({getattr(sale, 'other_sign', '-')})", f"{other_val:.2f}"))
+    adv_val = getattr(sale, 'advance', 0) or 0
+    if adv_val:
+        lines.append((f"Advance ({getattr(sale, 'advance_sign', '-')})", f"{adv_val:.2f}"))
+    lines.append(("Net Amount", f"{sale.netamt:.2f}"))
+
+    for label, val in lines:
+        pdf.set_x(right_x)
+        is_net = (label == "Net Amount")
+        pdf.set_font(font_name, "B" if is_net else "", 9)
+        pdf.cell(56, 6, label, border=0, align="R")
+        pdf.cell(29, 6, val, border=0, align="R")
+        pdf.ln(6)
+
+    # Footer note
+    pdf.ln(4)
+    pdf.set_x(15)
+    pdf.set_font(font_name, "I", 8)
+    pdf.cell(0, 5, "This is a system generated invoice.", 0, 1)
+
+    buf = io.BytesIO()
+    pdf.output(buf)
+    buf.seek(0)
+    resp = HttpResponse(buf.read(), content_type="application/pdf")
+    from django.utils.text import slugify
+    party_slug = slugify(sale.party.partyname if sale.party else "party") or "party"
+    resp["Content-Disposition"] = f'inline; filename="sale_invoice_{sale.invno}_{party_slug}.pdf"'
+    return resp
+
+
+@login_required
 def sale_search_view(request):
     """
     SaleDetails search (UPDATED as per new UI).
@@ -1169,6 +1742,28 @@ def sale_search_view(request):
 
    
 
+    # S. No. filter
+    sno = request.GET.get('sno') or request.GET.get('serial_no')
+    if sno:
+        qs = qs.filter(salemaster__serial_no__icontains=sno)
+
+    # Awak No. / Jawak No. filter
+    awakno = request.GET.get('awakno') or request.GET.get('jawakno')
+    if awakno:
+        qs = qs.filter(
+            Q(salemaster__awakno__icontains=awakno) |
+            Q(salemaster__extra__icontains=awakno)
+        )
+        from django.db.models import Case, When, IntegerField
+        qs = qs.annotate(
+            awak_rank=Case(
+                When(salemaster__awakno=awakno, then=0),
+                When(salemaster__awakno__istartswith=awakno, then=1),
+                default=2,
+                output_field=IntegerField()
+            )
+        )
+
     # Party Name filter (MAIN SEARCH)
     partyname = request.GET.get('partyname')
     if partyname:
@@ -1190,7 +1785,10 @@ def sale_search_view(request):
 
     
     # Final ordering & limit
-    sales = qs.order_by('-salemaster__invdate')[:500]
+    if awakno:
+        sales = qs.order_by('awak_rank', '-salemaster__invdate')[:500]
+    else:
+        sales = qs.order_by('-salemaster__invdate')[:500]
 
     return render(
         request,
@@ -1199,6 +1797,7 @@ def sale_search_view(request):
     )
     
 
+@login_required
 def purchase_search_view(request):
     """
     PurchaseDetails search (UPDATED as per new UI).
@@ -1222,6 +1821,28 @@ def purchase_search_view(request):
         'purchasemaster__firm'
     )
 
+    # S. No. filter
+    sno = request.GET.get('sno') or request.GET.get('serial_no')
+    if sno:
+        qs = qs.filter(purchasemaster__serial_no__icontains=sno)
+
+    # Awak No. / Jawak No. filter
+    awakno = request.GET.get('awakno') or request.GET.get('jawakno')
+    if awakno:
+        qs = qs.filter(
+            Q(purchasemaster__awakno__icontains=awakno) |
+            Q(purchasemaster__extra__icontains=awakno)
+        )
+        from django.db.models import Case, When, IntegerField
+        qs = qs.annotate(
+            awak_rank=Case(
+                When(purchasemaster__awakno=awakno, then=0),
+                When(purchasemaster__awakno__istartswith=awakno, then=1),
+                default=2,
+                output_field=IntegerField()
+            )
+        )
+
     # Party filter
     partyname = request.GET.get('partyname')
     if partyname:
@@ -1244,7 +1865,10 @@ def purchase_search_view(request):
         )
 
     # Final ordering & limit
-    purchases = qs.order_by('-purchasemaster__invdate')[:500]
+    if awakno:
+        purchases = qs.order_by('awak_rank', '-purchasemaster__invdate')[:500]
+    else:
+        purchases = qs.order_by('-purchasemaster__invdate')[:500]
 
     return render(
         request,
@@ -1254,6 +1878,7 @@ def purchase_search_view(request):
 
 
 
+@login_required
 def bardana_report(request):
     start_date = request.GET.get("start_date")
     end_date = request.GET.get("end_date")
@@ -1296,36 +1921,51 @@ def bardana_report(request):
         group_values = details.values_list('salemaster__invdate', flat=True).distinct()
         for g in group_values:
             group_details = details.filter(salemaster__invdate=g)
-            totals = group_details.aggregate(total_bn=Sum('bn'), total_bo=Sum('bo'))
+            totals = group_details.aggregate(
+                total_bn=Sum('bn'),
+                total_bo=Sum('bo'),
+                total_return_bags=Sum('bora', filter=Q(bora_type='RETURN')),
+            )
             report_data.append({
                 "group": g.strftime("%d-%m-%Y"),
                 "items": group_details,
                 "total_bn": totals["total_bn"] or 0,
                 "total_bo": totals["total_bo"] or 0,
+                "total_return_bags": totals["total_return_bags"] or 0,
             })
 
     elif report_type == "party":
         group_values = details.values_list('salemaster__party__partyname', flat=True).distinct()
         for g in group_values:
             group_details = details.filter(salemaster__party__partyname=g)
-            totals = group_details.aggregate(total_bn=Sum('bn'), total_bo=Sum('bo'))
+            totals = group_details.aggregate(
+                total_bn=Sum('bn'),
+                total_bo=Sum('bo'),
+                total_return_bags=Sum('bora', filter=Q(bora_type='RETURN')),
+            )
             report_data.append({
                 "group": g,
                 "items": group_details,
                 "total_bn": totals["total_bn"] or 0,
                 "total_bo": totals["total_bo"] or 0,
+                "total_return_bags": totals["total_return_bags"] or 0,
             })
 
     elif report_type == "broker":
         group_values = details.values_list('salemaster__broker__brokername', flat=True).distinct()
         for g in group_values:
             group_details = details.filter(salemaster__broker__brokername=g)
-            totals = group_details.aggregate(total_bn=Sum('bn'), total_bo=Sum('bo'))
+            totals = group_details.aggregate(
+                total_bn=Sum('bn'),
+                total_bo=Sum('bo'),
+                total_return_bags=Sum('bora', filter=Q(bora_type='RETURN')),
+            )
             report_data.append({
                 "group": g or "No Broker",
                 "items": group_details,
                 "total_bn": totals["total_bn"] or 0,
                 "total_bo": totals["total_bo"] or 0,
+                "total_return_bags": totals["total_return_bags"] or 0,
             })
 
     # ORG-scoped dropdown lists
@@ -1345,6 +1985,221 @@ def bardana_report(request):
     return render(request, "brokerapp/bardana_report.html", context)
 
 
+@login_required
+def bardana_report_pdf(request):
+    """
+    Generate professional printable Landscape A4 PDF for Bardana Report.
+    Includes grouped items (Date, Party, Broker) with BN, BO, Return Bags, Item name,
+    and displays group totals.
+    """
+    start_date = request.GET.get("start_date") or date.today().strftime("%Y-%m-%d")
+    end_date = request.GET.get("end_date") or date.today().strftime("%Y-%m-%d")
+    party_id = request.GET.get("party")
+    broker_id = request.GET.get("broker")
+    report_type = request.GET.get("report_type", "date")
+
+    details = (
+        SaleDetails.objects
+        .select_related('salemaster', 'item', 'salemaster__party', 'salemaster__broker')
+        .filter(
+            salemaster__org=request.current_org,
+            salemaster__invdate__gte=parse_date(start_date),
+            salemaster__invdate__lte=parse_date(end_date)
+        )
+        .order_by('salemaster__invdate')
+    )
+
+    if party_id and party_id != "all":
+        details = details.filter(salemaster__party__pk=party_id)
+    if broker_id and broker_id != "all":
+        if details.filter(salemaster__broker__pk=broker_id).exists():
+            details = details.filter(salemaster__broker__pk=broker_id)
+        else:
+            details = details.filter(salemaster__broker__brokername=broker_id)
+
+    report_data = []
+
+    if report_type == "date":
+        group_values = details.values_list('salemaster__invdate', flat=True).distinct()
+        for g in group_values:
+            group_details = details.filter(salemaster__invdate=g)
+            totals = group_details.aggregate(
+                total_bn=Sum('bn'),
+                total_bo=Sum('bo'),
+                total_return_bags=Sum('bora', filter=Q(bora_type='RETURN')),
+            )
+            report_data.append({
+                "group": g.strftime("%d-%m-%Y"),
+                "items": group_details,
+                "total_bn": totals["total_bn"] or 0,
+                "total_bo": totals["total_bo"] or 0,
+                "total_return_bags": totals["total_return_bags"] or 0,
+            })
+
+    elif report_type == "party":
+        group_values = details.values_list('salemaster__party__partyname', flat=True).distinct()
+        for g in group_values:
+            group_details = details.filter(salemaster__party__partyname=g)
+            totals = group_details.aggregate(
+                total_bn=Sum('bn'),
+                total_bo=Sum('bo'),
+                total_return_bags=Sum('bora', filter=Q(bora_type='RETURN')),
+            )
+            report_data.append({
+                "group": g,
+                "items": group_details,
+                "total_bn": totals["total_bn"] or 0,
+                "total_bo": totals["total_bo"] or 0,
+                "total_return_bags": totals["total_return_bags"] or 0,
+            })
+
+    elif report_type == "broker":
+        group_values = details.values_list('salemaster__broker__brokername', flat=True).distinct()
+        for g in group_values:
+            group_details = details.filter(salemaster__broker__brokername=g)
+            totals = group_details.aggregate(
+                total_bn=Sum('bn'),
+                total_bo=Sum('bo'),
+                total_return_bags=Sum('bora', filter=Q(bora_type='RETURN')),
+            )
+            report_data.append({
+                "group": g or "No Broker",
+                "items": group_details,
+                "total_bn": totals["total_bn"] or 0,
+                "total_bo": totals["total_bo"] or 0,
+                "total_return_bags": totals["total_return_bags"] or 0,
+            })
+
+    pdf = get_unicode_pdf(orientation="L", unit="mm", format="A4")
+    font_name = getattr(pdf, "default_font_name", "Helvetica")
+    pdf.set_auto_page_break(auto=True, margin=12)
+    pdf.add_page()
+
+    # Title & Subtitle
+    pdf.set_font(font_name, "B", 14)
+    org_name = getattr(request.current_org, "name", "") if hasattr(request, "current_org") else ""
+    if org_name:
+        pdf.cell(0, 7, str(org_name), ln=1, align="C")
+    pdf.cell(0, 8, "Bardana Report", ln=1, align="C")
+    pdf.set_font(font_name, "", 9)
+    hdr = f"From {start_date} To {end_date} | Type: {report_type.title()} Wise | Generated: {timezone.now().strftime('%d-%m-%Y %I:%M %p')}"
+    pdf.cell(0, 6, hdr, ln=1, align="C")
+    pdf.ln(3)
+
+    def fit_text(txt, max_w, padding=2.0):
+        s = "" if txt is None else str(txt).strip()
+        target_w = max_w - padding
+        if pdf.get_string_width(s) <= target_w:
+            return s
+        while len(s) > 1 and pdf.get_string_width(s + "...") > target_w:
+            s = s[:-1]
+        return s + "..." if s else ""
+
+    # Column widths budget: 20 + 55 + 50 + 25 + 25 + 25 + 28 + 49 = 277mm Landscape
+    cols = [
+        ("Date", 20, "C"),
+        ("Party", 55, "L"),
+        ("Broker", 50, "L"),
+        ("Bora Type", 25, "C"),
+        ("BN", 25, "R"),
+        ("BO", 25, "R"),
+        ("Return Bags", 28, "R"),
+        ("Item", 49, "L"),
+    ]
+
+    def draw_table_header():
+        pdf.set_fill_color(225, 235, 250)
+        pdf.set_draw_color(180, 195, 215)
+        pdf.set_line_width(0.2)
+        pdf.set_font(font_name, "B", 9)
+        for name, w, align in cols:
+            pdf.cell(w, 7, name, border=1, align="C", fill=True)
+        pdf.ln(7)
+        pdf.set_font(font_name, "", 8.5)
+
+    grand_bn = Decimal("0")
+    grand_bo = Decimal("0")
+    grand_return = Decimal("0")
+
+    if not report_data:
+        pdf.ln(10)
+        pdf.set_font(font_name, "I", 11)
+        pdf.cell(0, 8, "No records found for selected filters.", ln=1, align="C")
+    else:
+        for group in report_data:
+            # Group banner
+            if pdf.get_y() > 175:
+                pdf.add_page()
+
+            pdf.set_font(font_name, "B", 9.5)
+            pdf.set_fill_color(230, 235, 245)
+            pdf.set_draw_color(180, 195, 215)
+            pdf.cell(0, 7, f"  Group: {group['group']}", border=1, ln=1, fill=True)
+
+            draw_table_header()
+
+            pdf.set_font(font_name, "", 8.5)
+            for d in group["items"]:
+                if pdf.get_y() > 185:
+                    pdf.add_page()
+                    draw_table_header()
+
+                date_str = d.salemaster.invdate.strftime("%d-%m-%Y") if d.salemaster and d.salemaster.invdate else "-"
+                party_str = fit_text(d.salemaster.party.partyname if d.salemaster and d.salemaster.party else "-", 55)
+                broker_str = fit_text(d.salemaster.broker.brokername if d.salemaster and d.salemaster.broker else "-", 50)
+                type_str = "Purchase" if d.bora_type == "PURCHASE" else "Return"
+                bn_str = f"{float(d.bn or 0):,.2f}"
+                bo_str = f"{float(d.bo or 0):,.2f}"
+                ret_val = float(d.bora or 0) if d.bora_type == "RETURN" else 0.0
+                ret_str = f"{ret_val:,.0f}"
+                item_str = fit_text(d.item.item_name if d.item else "-", 49)
+
+                pdf.cell(20, 6, date_str, border=1, align="C")
+                pdf.cell(55, 6, f" {party_str}", border=1, align="L")
+                pdf.cell(50, 6, f" {broker_str}", border=1, align="L")
+                pdf.cell(25, 6, type_str, border=1, align="C")
+                pdf.cell(25, 6, bn_str, border=1, align="R")
+                pdf.cell(25, 6, bo_str, border=1, align="R")
+                pdf.cell(28, 6, ret_str, border=1, align="R")
+                pdf.cell(49, 6, f" {item_str}", border=1, align="L")
+                pdf.ln(6)
+
+            # Group Total Row
+            pdf.set_font(font_name, "B", 8.5)
+            pdf.set_fill_color(245, 247, 250)
+            pdf.cell(150, 6, "Group Total:", border=1, align="R", fill=True)
+            pdf.cell(25, 6, f"{float(group['total_bn']):,.2f}", border=1, align="R", fill=True)
+            pdf.cell(25, 6, f"{float(group['total_bo']):,.2f}", border=1, align="R", fill=True)
+            pdf.cell(28, 6, f"{float(group['total_return_bags']):,.0f}", border=1, align="R", fill=True)
+            pdf.cell(49, 6, "", border=1, fill=True)
+            pdf.ln(9)
+
+            grand_bn += Decimal(str(group['total_bn']))
+            grand_bo += Decimal(str(group['total_bo']))
+            grand_return += Decimal(str(group['total_return_bags']))
+
+        # Overall Grand Total Box
+        if pdf.get_y() > 170:
+            pdf.add_page()
+        pdf.set_font(font_name, "B", 9)
+        pdf.set_fill_color(225, 235, 250)
+        pdf.cell(150, 7, "OVERALL TOTAL:", border=1, align="R", fill=True)
+        pdf.cell(25, 7, f"{float(grand_bn):,.2f}", border=1, align="R", fill=True)
+        pdf.cell(25, 7, f"{float(grand_bo):,.2f}", border=1, align="R", fill=True)
+        pdf.cell(28, 7, f"{float(grand_return):,.0f}", border=1, align="R", fill=True)
+        pdf.cell(49, 7, "", border=1, fill=True)
+        pdf.ln(7)
+
+    buf = io.BytesIO()
+    pdf.output(buf)
+    buf.seek(0)
+    resp = HttpResponse(buf.read(), content_type="application/pdf")
+    filename = f"bardana_report_{start_date}_{end_date}.pdf"
+    resp["Content-Disposition"] = f'inline; filename="{filename}"'
+    return resp
+
+
+@login_required
 def purchase_form(request, invno=None):
     """
     Render purchase form. If invno provided, load purchase + details (scoped to current org).
@@ -1364,6 +2219,9 @@ def purchase_form(request, invno=None):
                 "item_id": d.item.pk,
                 "item_name": d.item.item_name,
                 "bora": float(d.bora),
+                "bora_type": getattr(d, "bora_type", "RETURN") or "RETURN",
+                "bora_rate": float(getattr(d, "bora_rate", 0) or 0),
+                "bora_amt": float(getattr(d, "bora_amt", 0) or 0),
                 "bn": float(d.bn),
                 "bnwt": float(d.bnwt),
                 "bo": float(d.bo),
@@ -1385,6 +2243,16 @@ def purchase_form(request, invno=None):
     next_invno = PurchaseMaster.objects.filter(org=request.current_org).aggregate(Max("invno"))['invno__max']
     next_invno = (next_invno + 1) if next_invno else 1
 
+    # calculate next suggested serial_no max(serial_no) + 1 if numeric
+    next_serial_no = 1
+    existing_serials = PurchaseMaster.objects.filter(org=request.current_org).values_list("serial_no", flat=True)
+    numeric_serials = []
+    for s_val in existing_serials:
+        if s_val and str(s_val).strip().isdigit():
+            numeric_serials.append(int(str(s_val).strip()))
+    if numeric_serials:
+        next_serial_no = max(numeric_serials) + 1
+
     # Firms: try to scope to current_org if Firm has org FK, otherwise return all firms
     try:
         firms_qs = Firm.objects.filter(org=request.current_org).order_by('firmname')
@@ -1393,8 +2261,10 @@ def purchase_form(request, invno=None):
 
     context = {
         "purchase": purchase,
+        "is_edit": bool(invno),
         "purchase_items_json": purchase_items_json,
         "next_invno": next_invno,
+        "next_serial_no": next_serial_no,
         "today_date": today_date,
         # only current org choices
         "items": HeadItem.objects.filter(org=request.current_org).order_by('item_name'),
@@ -1404,11 +2274,102 @@ def purchase_form(request, invno=None):
     }
     return render(request, "brokerapp/purchase.html", context)
 
+
+def render_purchase_form_with_preserved_data(request, post_data, error_msg, invno=None, error_field='awakno'):
+    """
+    Re-renders purchase.html with request.POST data and items preserved on validation error,
+    preventing user input loss and highlighting error field.
+    """
+    messages.error(request, error_msg)
+
+    party_pk = post_data.get("party")
+    broker_pk = post_data.get("broker")
+    firm_pk = post_data.get("firm")
+
+    party_obj = None
+    if party_pk:
+        try:
+            party_obj = HeadParty.objects.filter(pk=party_pk, org=request.current_org).first()
+        except Exception:
+            pass
+
+    broker_obj = None
+    if broker_pk:
+        try:
+            broker_obj = Broker.objects.filter(pk=broker_pk, org=request.current_org).first()
+        except Exception:
+            pass
+
+    firm_obj = None
+    if firm_pk:
+        try:
+            firm_obj = Firm.objects.filter(pk=firm_pk).first()
+        except Exception:
+            pass
+
+    invdate_val = post_data.get("invdate")
+    invdate_obj = None
+    if invdate_val:
+        try:
+            invdate_obj = datetime.strptime(invdate_val, "%Y-%m-%d").date()
+        except Exception:
+            invdate_obj = None
+
+    class PseudoPurchase:
+        def __init__(self):
+            self.invno = invno if invno else post_data.get("invno", "")
+            self.serial_no = post_data.get("serial_no", "")
+            self.invdate = invdate_obj or date.today()
+            self.awakno = post_data.get("awakno", "")
+            self.vehicleno = post_data.get("vehicleno", "")
+            self.extra = post_data.get("rst_no", "")
+            self.party = party_obj
+            self.broker = broker_obj
+            self.firm = firm_obj
+            self.totalamt = to_decimal(post_data.get("totalamt", 0))
+            self.bora_amt = to_decimal(post_data.get("bora_amt", 0))
+            self.batavpercent = to_decimal(post_data.get("batavpercent", 0))
+            self.batavamt = to_decimal(post_data.get("batavamt", 0))
+            self.dr = to_decimal(post_data.get("dr", 0))
+            self.dramt = to_decimal(post_data.get("dramt", 0))
+            self.qi = to_decimal(post_data.get("qi", 0))
+            self.other = to_decimal(post_data.get("other", 0))
+            self.other_sign = post_data.get("other_sign", "-")
+            self.total = to_decimal(post_data.get("total", 0))
+            self.advance = to_decimal(post_data.get("advance", 0))
+            self.advance_sign = post_data.get("advance_sign", "-")
+            self.netamt = to_decimal(post_data.get("netamt", 0))
+            self.remark = post_data.get("remark", "")
+
+    pseudo_purchase = PseudoPurchase()
+    items_json = post_data.get("items_json") or "[]"
+
+    try:
+        firms_qs = Firm.objects.filter(org=request.current_org).order_by('firmname')
+    except Exception:
+        firms_qs = Firm.objects.all().order_by('firmname')
+
+    context = {
+        "purchase": pseudo_purchase,
+        "is_edit": bool(invno),
+        "purchase_items_json": items_json,
+        "next_invno": post_data.get("invno", 1),
+        "next_serial_no": post_data.get("serial_no", 1),
+        "today_date": post_data.get("invdate", date.today().strftime("%Y-%m-%d")),
+        "items": HeadItem.objects.filter(org=request.current_org).order_by('item_name'),
+        "parties": HeadParty.objects.filter(org=request.current_org).order_by('partyname'),
+        "brokers": Broker.objects.filter(org=request.current_org).order_by('brokername'),
+        "firms": firms_qs,
+        "error_field": error_field,
+    }
+    return render(request, "brokerapp/purchase.html", context)
+
 def apply_sign(amount, sign):
     return -amount if sign == 'MINUS' else amount
 
 
 @transaction.atomic
+@login_required
 def save_purchase(request):
     """
     Save a new PurchaseMaster and its PurchaseDetails — scoped to current org.
@@ -1422,12 +2383,20 @@ def save_purchase(request):
     try:
         # -------- Header fields --------
         invno = request.POST.get("invno", "").strip()
+        serial_no = request.POST.get("serial_no", "").strip()
+        if not serial_no:
+            messages.error(request, "Serial No (S. No.) is mandatory. Please enter the receipt serial number.")
+            return redirect("purchase_form_new")
+
         invdate_str = request.POST.get("invdate")
         invdate = (
             datetime.strptime(invdate_str, "%Y-%m-%d").date()
             if invdate_str else date.today()
         )
         awakno = request.POST.get("awakno", "").strip()
+        if not awakno:
+            messages.error(request, "Awak Number is mandatory. Please enter Awak Number before saving.")
+            return redirect("purchase_form_new")
         extra = request.POST.get("rst_no", "").strip()
         party_pk = request.POST.get("party")
         broker_pk = request.POST.get("broker")
@@ -1451,18 +2420,20 @@ def save_purchase(request):
         
 
         dr = to_decimal(request.POST.get("dr", 0))
-        dramt = to_decimal(request.POST.get("dramt", 0))
+        dramt = abs(to_decimal(request.POST.get("dramt", 0)))
         
+        bora_amt = to_decimal(request.POST.get("bora_amt", 0))
         qi = to_decimal(request.POST.get("qi", 0))
         other = to_decimal(request.POST.get("other", 0))    
         other_sign = request.POST.get("other_sign", "-")
         advance = to_decimal(request.POST.get("advance", 0))
         advance_sign = request.POST.get("advance_sign", "-")
 
+        # In Purchase: Batav is deducted (- batavamt) & Dalali is added (+ dramt)
         if other_sign == "+":
-            total = (total_amt + batavamt + dramt - qi + other).quantize(Decimal("0.01"))
+            total = (total_amt + bora_amt - batavamt + dramt - qi + other).quantize(Decimal("0.01"))
         else:
-            total = (total_amt + batavamt + dramt - qi - other).quantize(Decimal("0.01"))
+            total = (total_amt + bora_amt - batavamt + dramt - qi - other).quantize(Decimal("0.01"))
 
         if advance_sign == "+":
             netamt = (total + advance).quantize(Decimal("0.01"))
@@ -1482,11 +2453,17 @@ def save_purchase(request):
             else:
                 firm = get_object_or_404(Firm, pk=firm_pk)
 
+        # Awak validation
+        valid_awak, awak_err = validate_awak_no(awakno, firm, request.current_org)
+        if not valid_awak:
+            return render_purchase_form_with_preserved_data(request, request.POST, awak_err, error_field='awakno')
+
         # -------- Create PurchaseMaster --------
         purchase = PurchaseMaster.objects.create(
             org=request.current_org,
             created_by=request.user,
             invno=invno,
+            serial_no=serial_no,
             invdate=invdate,
             awakno=awakno,
             party=party,
@@ -1495,6 +2472,7 @@ def save_purchase(request):
             vehicleno=vehicleno,
             extra=extra,
             totalamt=total_amt.quantize(Decimal("0.01")),
+            bora_amt=bora_amt,
             batavpercent=batavpercent,
             batavamt=batavamt,
             
@@ -1525,17 +2503,31 @@ def save_purchase(request):
             else:
                 final_wt = partywt or millwt
 
+            bora_val = to_decimal(it.get("bora", 0))
+            bn_val = to_decimal(it.get("bn", 0))
+            b_type = (it.get("bora_type") or "RETURN").upper()
+            if b_type not in ("RETURN", "PURCHASE"):
+                b_type = "RETURN"
+            b_rate = to_decimal(it.get("bora_rate", 0)) if b_type == "PURCHASE" else Decimal("0")
+            b_amt = (bora_val * b_rate) if b_type == "PURCHASE" else Decimal("0")
+
+            item_amount = to_decimal(it.get("amt", 0))
+
             PurchaseDetails.objects.create(
                 purchasemaster=purchase,
                 item=item_obj,
-                bora=to_decimal(it.get("bora", 0)),
-                bn=to_decimal(it.get("bn", 0)),
+                bora=bora_val,
+                bora_type=b_type,
+                bora_rate=b_rate,
+                bora_amt=b_amt,
+                bn=bn_val,
                 bnwt=to_decimal(it.get("bnwt", 0)),
                 bo=to_decimal(it.get("bo", 0)),
                 bowt=to_decimal(it.get("bowt", 0)),
                 tbwt=to_decimal(it.get("tbwt", 0)),      # TBWt field in model
                 qty=to_decimal(it.get("qty", 0)),
                 rate=to_decimal(it.get("rate", 0)),
+                amount=item_amount,
                 
                 partywt=partywt,
                 millwt=millwt,
@@ -1699,6 +2691,7 @@ def save_purchase(request):
 
 
 @transaction.atomic
+@login_required
 def update_purchase(request, invno):
     """
     Update an existing PurchaseMaster and its PurchaseDetails — with email + PDF.
@@ -1712,12 +2705,20 @@ def update_purchase(request, invno):
     try:
         # ---------- HEADER ----------
         invno = request.POST.get("invno", "").strip()
+        serial_no = request.POST.get("serial_no", "").strip()
+        if not serial_no:
+            messages.error(request, "Serial No (S. No.) is mandatory. Please enter the receipt serial number.")
+            return redirect("purchase_form_update", invno=invno)
+
         invdate_str = request.POST.get("invdate")
         invdate = (
             datetime.strptime(invdate_str, "%Y-%m-%d").date()
             if invdate_str else purchase.invdate
         )
         awakno = request.POST.get("awakno", "").strip()
+        if not awakno:
+            messages.error(request, "Awak Number is mandatory. Please enter Awak Number before saving.")
+            return redirect("purchase_form_update", invno=invno)
         party_pk = request.POST.get("party")
         broker_pk = request.POST.get("broker")
         vehicleno = request.POST.get("vehicleno", "").strip()
@@ -1739,19 +2740,21 @@ def update_purchase(request, invno):
         
 
         dr = to_decimal(request.POST.get("dr", 0))
-        dramt = to_decimal(request.POST.get("dramt", 0))
+        dramt = abs(to_decimal(request.POST.get("dramt", 0)))
         
 
+        bora_amt = to_decimal(request.POST.get("bora_amt", 0))
         qi = to_decimal(request.POST.get("qi", 0))
         other = to_decimal(request.POST.get("other", 0))
         other_sign = request.POST.get("other_sign", "-")
         advance = to_decimal(request.POST.get("advance", 0))
         advance_sign = request.POST.get("advance_sign", "-")
 
+        # In Purchase: Batav is deducted (- batavamt) & Dalali is added (+ dramt)
         if other_sign == "+":
-            total = (total_amt + batavamt + dramt - qi + other).quantize(Decimal("0.01"))
+            total = (total_amt + bora_amt - batavamt + dramt - qi + other).quantize(Decimal("0.01"))
         else:
-            total = (total_amt + batavamt + dramt - qi - other).quantize(Decimal("0.01"))
+            total = (total_amt + bora_amt - batavamt + dramt - qi - other).quantize(Decimal("0.01"))
 
         if advance_sign == "+":
             netamt = (total + advance).quantize(Decimal("0.01"))
@@ -1772,8 +2775,14 @@ def update_purchase(request, invno):
             else:
                 firm = get_object_or_404(Firm, pk=firm_pk)
 
+        # Awak validation
+        valid_awak, awak_err = validate_awak_no(awakno, firm, request.current_org, exclude_purchase_invno=purchase.invno)
+        if not valid_awak:
+            return render_purchase_form_with_preserved_data(request, request.POST, awak_err, invno=purchase.invno, error_field='awakno')
+
         # ---------- UPDATE HEADER ----------
         purchase.invno = invno
+        purchase.serial_no = serial_no
         purchase.invdate = invdate
         purchase.awakno = awakno
         purchase.party = party
@@ -1781,6 +2790,7 @@ def update_purchase(request, invno):
         purchase.vehicleno = vehicleno
         purchase.extra = extra
         purchase.totalamt = total_amt.quantize(Decimal("0.01"))
+        purchase.bora_amt = bora_amt
         purchase.batavpercent = batavpercent
         purchase.batavamt = batavamt
 
@@ -1813,17 +2823,31 @@ def update_purchase(request, invno):
             else:
                 final_wt = partywt or millwt
            
+            bora_val = to_decimal(it.get("bora", 0))
+            bn_val = to_decimal(it.get("bn", 0))
+            b_type = (it.get("bora_type") or "RETURN").upper()
+            if b_type not in ("RETURN", "PURCHASE"):
+                b_type = "RETURN"
+            b_rate = to_decimal(it.get("bora_rate", 0)) if b_type == "PURCHASE" else Decimal("0")
+            b_amt = (bora_val * b_rate) if b_type == "PURCHASE" else Decimal("0")
+
+            item_amount = to_decimal(it.get("amt", 0))
+
             PurchaseDetails.objects.create(
                 purchasemaster=purchase,
                 item=item_obj,
-                bora=to_decimal(it.get("bora", 0)),
-                bn=to_decimal(it.get("bn", 0)),
+                bora=bora_val,
+                bora_type=b_type,
+                bora_rate=b_rate,
+                bora_amt=b_amt,
+                bn=bn_val,
                 bnwt=to_decimal(it.get("bnwt", 0)),
                 bo=to_decimal(it.get("bo", 0)),
                 bowt=to_decimal(it.get("bowt", 0)),
                 tbwt=to_decimal(it.get("tbwt", 0)),
                 qty=to_decimal(it.get("qty", 0)),
                 rate=to_decimal(it.get("rate", 0)),
+                amount=item_amount,
                 
                 partywt=partywt,
                 millwt=millwt,
@@ -1973,6 +2997,7 @@ def update_purchase(request, invno):
         "today_date": date.today(),
     })
 
+@login_required
 def purchase_data_view(request):
     """List of purchases (scoped to current org) with column sorting."""
 
@@ -2003,6 +3028,7 @@ def purchase_data_view(request):
     })
 
 
+@login_required
 def delete_purchase(request, invno):
     assert getattr(request, "current_org", None) is not None, "current_org missing"
     purchase = get_object_or_404(PurchaseMaster, invno=invno, org=request.current_org)
@@ -2010,6 +3036,7 @@ def delete_purchase(request, invno):
     messages.success(request, "Purchase entry deleted successfully!")
     return redirect("purchasedata")
 
+@login_required
 def purchase_report(request):
     start_date = request.GET.get("start_date")
     end_date = request.GET.get("end_date")
@@ -2027,7 +3054,7 @@ def purchase_report(request):
     purchases = (
         PurchaseMaster.objects
         .filter(org=request.current_org)
-        .select_related("broker", "firm")   # firm selected for template access
+        .select_related("party", "broker", "firm")   # party, broker, firm for template/pdf access
         .prefetch_related(Prefetch("details", queryset=PurchaseDetails.objects.select_related("item")))
     )
 
@@ -2203,6 +3230,7 @@ def purchase_report(request):
     return render(request, "brokerapp/purchase_report.html", context)
 
 # ===================== PDF (FPDF) =====================
+@login_required
 def purchase_report_pdf(request):
     """
     Generate Purchase Report PDF (FPDF) using current filters.
@@ -2219,7 +3247,7 @@ def purchase_report_pdf(request):
     purchases = (
         PurchaseMaster.objects
         .filter(org=request.current_org)
-        .select_related("broker", "firm")   # firm selected for template/pdf access
+        .select_related("party", "broker", "firm")   # party and firm selected for template/pdf access
         .prefetch_related(Prefetch("details", queryset=PurchaseDetails.objects.select_related("item")))
     )
     if start_date:
@@ -2251,12 +3279,12 @@ def purchase_report_pdf(request):
         def group_key(p): return (p.invdate, p.firm.firmname if p.firm else "")
 
     # --- FPDF setup ---
-    pdf = FPDF(orientation="P", unit="mm", format="A4")
+    pdf = get_unicode_pdf(orientation="L", unit="mm", format="A4")
     pdf.set_auto_page_break(auto=True, margin=12)
     pdf.add_page()
-    pdf.set_font("Helvetica", "B", 12)
+    pdf.set_font(getattr(pdf, "default_font_name", "Helvetica"), "B", 13)
     pdf.cell(0, 8, "Purchase Report", ln=1, align="C")
-    pdf.set_font("Helvetica", "", 9)
+    pdf.set_font(getattr(pdf, "default_font_name", "Helvetica"), "", 9)
     hdr = f"From {start_date} To {end_date} | Generated: {timezone.now().strftime('%d-%m-%Y %I:%M %p')}"
     pdf.cell(0, 6, hdr, ln=1, align="C")
     pdf.ln(2)
@@ -2272,36 +3300,76 @@ def purchase_report_pdf(request):
     def cellR(w, h, txt, **kw):
         """right-aligned numeric cell"""
         pdf.cell(w, h, txt, align="R", **kw)
+
+    def fit_text(txt, max_w, padding=2.0):
+        """Ensure text never overflows max_w in FPDF by trimming and appending ellipsis"""
+        s = "" if txt is None else str(txt).strip()
+        target_w = max_w - padding
+        if pdf.get_string_width(s) <= target_w:
+            return s
+        while len(s) > 1 and pdf.get_string_width(s + "...") > target_w:
+            s = s[:-1]
+        return s + "..." if s else ""
     # -----------------------------------------
 
     # headers
     def draw_invoice_header():
-        pdf.set_fill_color(230, 240, 255)
-        pdf.set_font("Helvetica", "B", 9)
-        # widths adjusted to include Firm column
+        pdf.set_fill_color(225, 235, 250)
+        pdf.set_draw_color(180, 195, 215)
+        pdf.set_line_width(0.2)
+        pdf.set_font(getattr(pdf, "default_font_name", "Helvetica"), "B", 8.5)
+        # Landscape A4 width: 297mm - 20mm margins = 277mm printable width
+        # Invoice No (14), S.No (14), Date (18), Party (50), Broker (45), Firm (45), Total (18), Batav (15), DR (15), Other (15), Adv (14), Net (19) = 277mm
         cols = [
-            ("Inv No", 16), ("Date", 20), ("Broker", 30), ("Firm", 30),
-            ("Total", 18), ("Batav", 18), ("DR", 14),
-            ("Other", 14), ("Adv", 14), ("Net", 18),
+            ("Inv No", 14), ("S.No", 14), ("Date", 18), ("Party", 50), ("Broker", 45), ("Firm", 45),
+            ("Total Amt", 18), ("Batav", 15), ("DR", 15),
+            ("Other", 15), ("Adv", 14), ("Net", 19),
         ]
         for text, w in cols:
             pdf.cell(w, 7, text, border=1, align="C", fill=True)
         pdf.ln(7)
-        pdf.set_font("Helvetica", "", 9)
+        pdf.set_font(getattr(pdf, "default_font_name", "Helvetica"), "", 8.5)
+
+    # Pre-scan details to dynamically determine which detail columns are actually needed
+    all_details = []
+    for p in purchases:
+        all_details.extend(list(p.details.all()))
+
+    has_tbwt = any(float(getattr(d, 'tbwt', 0) or 0) > 0 for d in all_details)
+    has_frk = any(float(getattr(d, 'frkwt', 0) or 0) > 0 for d in all_details)
+    has_diff = any(float(getattr(d, 'diffwt', 0) or 0) > 0 for d in all_details)
+    has_lot = any(bool(getattr(d, 'lotno', None) and str(d.lotno).strip()) for d in all_details)
+
+    # Build dynamic detail columns based on actual data
+    detail_cols = []
+    fixed_detail_cols = [("Bora", 26, "R")]
+    if has_tbwt:
+        fixed_detail_cols.append(("TBWt", 22, "R"))
+    fixed_detail_cols.extend([
+        ("Net Qty", 28, "R"),
+        ("Rate", 26, "R"),
+        ("Amount", 32, "R")
+    ])
+    if has_frk:
+        fixed_detail_cols.append(("FrkWt", 24, "R"))
+    if has_diff:
+        fixed_detail_cols.append(("Diff Wt", 22, "R"))
+    if has_lot:
+        fixed_detail_cols.append(("Lot No", 24, "C"))
+
+    sum_fixed_w = sum(w for _, w, _ in fixed_detail_cols)
+    item_col_w = 277 - sum_fixed_w
+    detail_cols.append(("Item", item_col_w, "L"))
+    detail_cols.extend(fixed_detail_cols)
 
     def draw_detail_header():
-        pdf.set_fill_color(245, 245, 245)
-        pdf.set_font("Helvetica", "B", 8)
-        # Adjusted widths to include FrkWt column
-        cols = [
-            ("Item", 40), ("Bora", 14), ("TBWt", 14),
-            ("Qty", 12), ("Rate", 14), ("Amount", 20),
-            ("PWt", 14), ("MWt", 14), ("FrkWt", 12), ("DWt", 12), ("Lot", 12),
-        ]
-        for text, w in cols:
-            pdf.cell(w, 6, text, border=1, align="C", fill=True)
+        pdf.set_fill_color(240, 244, 250)
+        pdf.set_draw_color(200, 212, 228)
+        pdf.set_font(getattr(pdf, "default_font_name", "Helvetica"), "B", 8)
+        for text, w, align in detail_cols:
+            pdf.cell(w, 6, text, border=1, align=align if align != "L" else "C", fill=True)
         pdf.ln(6)
-        pdf.set_font("Helvetica", "", 8)
+        pdf.set_font(getattr(pdf, "default_font_name", "Helvetica"), "", 8)
 
     current_group = None
     draw_invoice_header()
@@ -2310,57 +3378,76 @@ def purchase_report_pdf(request):
         key = group_key(p)
         if current_group is None or key != current_group:
             # group band
-            pdf.set_font("Helvetica", "B", 9)
+            pdf.set_font(getattr(pdf, "default_font_name", "Helvetica"), "B", 9)
             if report_type == "date":
                 grp_txt = f"Group: {key[0].strftime('%d-%m-%Y')}"
             elif report_type == "broker":
-                grp_txt = f"Group: {key[0].strftime('%d-%m-%Y')} - {key[1] or 'No Broker'}"
+                grp_txt = f"Group: {key[0].strftime('%d-%m-%Y')}  |  Broker: {key[1] or 'No Broker'}"
             else:  # firm grouping
-                grp_txt = f"Group: {key[0].strftime('%d-%m-%Y')} - {key[1] or 'No Firm'}"
+                grp_txt = f"Group: {key[0].strftime('%d-%m-%Y')}  |  Firm: {key[1] or 'No Firm'}"
             pdf.ln(2)
-            pdf.set_fill_color(235, 235, 235)
-            pdf.cell(0, 6, grp_txt, ln=1, fill=True)
-            pdf.set_font("Helvetica", "", 9)
+            pdf.set_fill_color(230, 235, 245)
+            pdf.cell(0, 6, f"  {grp_txt}", ln=1, fill=True)
+            pdf.set_font(getattr(pdf, "default_font_name", "Helvetica"), "", 8.5)
             current_group = key
 
-        # invoice header row
-        pdf.cell(16, 7, str(p.invno), border=1, align="C")
-        pdf.cell(20, 7, p.invdate.strftime("%d-%m-%Y"), border=1, align="C")
-        pdf.cell(30, 7, (p.broker.brokername if p.broker else "")[:28], border=1, align="L")
-        pdf.cell(30, 7, (p.firm.firmname if getattr(p, "firm", None) else "")[:28], border=1, align="L")
+        # invoice header row: text left, numbers right (sum: 277mm)
+        pdf.set_draw_color(180, 195, 215)
+        pdf.cell(14, 7, str(p.invno), border=1, align="C")
+        pdf.cell(14, 7, str(getattr(p, 'serial_no', '') or ''), border=1, align="C")
+        pdf.cell(18, 7, p.invdate.strftime("%d-%m-%Y"), border=1, align="C")
+        party_name = fit_text(p.party.partyname if getattr(p, "party", None) else "", 50)
+        broker_name = fit_text(p.broker.brokername if p.broker else "", 45)
+        firm_name = fit_text(p.firm.firmname if getattr(p, "firm", None) else "", 45)
+        pdf.cell(50, 7, f" {party_name}", border=1, align="L")
+        pdf.cell(45, 7, f" {broker_name}", border=1, align="L")
+        pdf.cell(45, 7, f" {firm_name}", border=1, align="L")
         cellR(18, 7, fmt2(p.totalamt), border=1)
-        cellR(18, 7, fmt2(p.batavamt), border=1)
-        cellR(14, 7, fmt2(p.dramt), border=1)
-        cellR(14, 7, fmt2(p.other), border=1)
+        cellR(15, 7, fmt2(p.batavamt), border=1)
+        cellR(15, 7, fmt2(p.dramt), border=1)
+        cellR(15, 7, fmt2(p.other), border=1)
         cellR(14, 7, fmt2(p.advance), border=1)
-        cellR(18, 7, fmt2(p.netamt), border=1)
+        cellR(19, 7, fmt2(p.netamt), border=1)
         pdf.ln(7)
 
-        # details
+        # details (sum: 277mm)
         draw_detail_header()
+        pdf.set_draw_color(215, 220, 230)
         for d in p.details.all():
-            pdf.cell(40, 6, (d.item.item_name or "")[:28], border=1, align="L")
-            cellR(14, 6, fmt2(d.bora), border=1)
-            cellR(14, 6, fmt2(d.tbwt), border=1)
-            cellR(12, 6, fmt2(d.qty), border=1)
-            cellR(14, 6, fmt2(d.rate), border=1)
-            cellR(20, 6, fmt2(d.amount), border=1)
-            cellR(14, 6, fmt2(d.partywt), border=1)
-            cellR(14, 6, fmt2(d.millwt), border=1)
-            cellR(12, 6, fmt2(getattr(d, "frkwt", 0)), border=1)  # FrkWt
-            cellR(12, 6, fmt2(d.diffwt), border=1)
-            pdf.cell(12, 6, (d.lotno or "")[:8], border=1, align="C")
+            for text, w, align in detail_cols:
+                if text == "Item":
+                    item_lbl = fit_text(d.item.item_name if getattr(d, 'item', None) else '', w)
+                    pdf.cell(w, 6, f" {item_lbl}", border=1, align="L")
+                elif text == "Bora":
+                    cellR(w, 6, fmt2(d.bora), border=1)
+                elif text == "TBWt":
+                    cellR(w, 6, fmt2(d.tbwt), border=1)
+                elif text == "Net Qty":
+                    cellR(w, 6, fmt2(d.qty), border=1)
+                elif text == "Rate":
+                    cellR(w, 6, fmt2(d.rate), border=1)
+                elif text == "Amount":
+                    cellR(w, 6, fmt2(d.amount), border=1)
+                elif text == "FrkWt":
+                    cellR(w, 6, fmt2(getattr(d, "frkwt", 0)), border=1)
+                elif text == "Diff Wt":
+                    cellR(w, 6, fmt2(d.diffwt), border=1)
+                elif text == "Lot No":
+                    lot_lbl = fit_text(d.lotno or "", w)
+                    pdf.cell(w, 6, lot_lbl, border=1, align="C")
             pdf.ln(6)
 
-    # overall totals
+    # overall totals - Formatted in an executive grid card container
+    purchases_list = list(purchases)
     overall = purchases.aggregate(
         total_totalamt=Sum("totalamt"),
         total_batavamt=Sum("batavamt"),
         total_dramt=Sum("dramt"),
-        total_other=Sum("other"),
-        total_advance=Sum("advance"),
         total_netamt=Sum("netamt"),
     )
+    tot_other = sum((p.other if getattr(p, 'other_sign', '-') == '+' else -p.other) for p in purchases_list)
+    tot_advance = sum((p.advance if getattr(p, 'advance_sign', '-') == '+' else -p.advance) for p in purchases_list)
+
     overall_tbwt = PurchaseDetails.objects.filter(purchasemaster__in=purchases).aggregate(
         total_tbwt=Sum("tbwt")
     )["total_tbwt"] or 0
@@ -2368,22 +3455,65 @@ def purchase_report_pdf(request):
         total_frkwt=Sum("frkwt")
     )["total_frkwt"] or 0
 
-    pdf.ln(2)
-    pdf.set_font("Helvetica", "B", 10)
-    pdf.cell(0, 7, "Overall Totals", ln=1)
-    pdf.set_font("Helvetica", "", 9)
-    lines = [
-        f"Total Amt: {fmt2(overall['total_totalamt'] or 0)}",
-        f"Batav Amt: {fmt2(overall['total_batavamt'] or 0)}",
-        f"DR Amt: {fmt2(overall['total_dramt'] or 0)}",
-        f"Other: {fmt2(overall['total_other'] or 0)}",
-        f"Advance: {fmt2(overall['total_advance'] or 0)}",
-        f"Total TBWt: {fmt2(overall_tbwt)}",
-        f"Total FrkWt: {fmt2(overall_frkwt)}",
-        f"Net Amt: {fmt2(overall['total_netamt'] or 0)}",
+    # Ensure page break if bottom summary cards cannot fit
+    if pdf.get_y() > 165:
+        pdf.add_page()
+    else:
+        pdf.ln(4)
+
+    # Summary Container
+    pdf.set_font(getattr(pdf, "default_font_name", "Helvetica"), "B", 10)
+    pdf.cell(0, 6, "Report Financial & Weight Summary", ln=1)
+    pdf.ln(1)
+
+    cards = [
+        ("Gross Total Amount", fmt2(overall['total_totalamt'] or 0)),
+        ("Batav Deduction", fmt2(overall['total_batavamt'] or 0)),
+        ("DR / Brokerage", fmt2(overall['total_dramt'] or 0)),
+        ("Net Amount Payable/Receivable", fmt2(overall['total_netamt'] or 0)),
+        ("Other Charges (+/-)", fmt2(tot_other)),
+        ("Advance Paid / Recd", fmt2(tot_advance)),
+        ("Total TBWt (Tare Wt)", fmt2(overall_tbwt)),
+        ("Total FrkWt (Freight Wt)", fmt2(overall_frkwt)),
     ]
-    for line in lines:
-        pdf.cell(0, 6, line, ln=1)
+
+    card_w = 69.25
+    card_h = 13
+    y_start_cards = pdf.get_y()
+    for idx, (label, val) in enumerate(cards):
+        r_i = idx // 4
+        c_i = idx % 4
+        bx = 10 + c_i * card_w
+        by = y_start_cards + r_i * (card_h + 2)
+
+        pdf.set_xy(bx, by)
+        is_net = (idx == 3)
+        if is_net:
+            pdf.set_fill_color(235, 245, 255)
+            pdf.set_draw_color(120, 160, 220)
+        else:
+            pdf.set_fill_color(248, 250, 252)
+            pdf.set_draw_color(210, 220, 235)
+
+        pdf.rect(bx, by, card_w - 2, card_h, style='DF')
+
+        # Label
+        pdf.set_xy(bx + 2, by + 1.5)
+        pdf.set_font(getattr(pdf, "default_font_name", "Helvetica"), "", 7.5)
+        pdf.set_text_color(100, 115, 130)
+        pdf.cell(card_w - 6, 4, label, 0, 0, "L")
+
+        # Value
+        pdf.set_xy(bx + 2, by + 6)
+        pdf.set_font(getattr(pdf, "default_font_name", "Helvetica"), "B", 9.5)
+        if is_net:
+            pdf.set_text_color(10, 70, 160)
+        else:
+            pdf.set_text_color(20, 30, 45)
+        pdf.cell(card_w - 6, 5, val, 0, 0, "R")
+
+    pdf.set_text_color(0, 0, 0)
+    pdf.set_xy(10, y_start_cards + 2 * (card_h + 2) + 2)
 
     # finalize (bytes/str/bytearray -> HttpResponse) — robust for different fpdf versions
     pdf.alias_nb_pages()
@@ -2402,7 +3532,209 @@ def purchase_report_pdf(request):
     return resp
 
 
+@login_required
+def purchase_invoice_pdf(request, invno):
+    """
+    Generate professional printable A4 PDF for PurchaseMaster #invno and its items.
+    """
+    purchase = get_object_or_404(
+        PurchaseMaster.objects.select_related("party", "broker", "firm", "org"),
+        invno=invno,
+        org=request.current_org
+    )
+    details = PurchaseDetails.objects.filter(purchasemaster=purchase).select_related("item")
 
+    pdf = get_unicode_pdf(orientation="P", unit="mm", format="A4")
+    font_name = getattr(pdf, "default_font_name", "Helvetica")
+    pdf.set_auto_page_break(auto=True, margin=15)
+    pdf.set_margins(15, 15, 15)
+    pdf.add_page()
+
+    # Top org / header
+    org_name = getattr(purchase.org, "name", str(purchase.org)) if purchase.org else "INVOICE"
+    pdf.set_font(font_name, "B", 16)
+    pdf.cell(0, 8, str(org_name), ln=1)
+
+    pdf.set_font(font_name, "B", 11)
+    pdf.cell(0, 6, "PURCHASE INVOICE", ln=1)
+    pdf.ln(2)
+
+    # Invoice meta box
+    pdf.set_font(font_name, "", 9)
+    pdf.cell(24, 6, "Invoice No:", 0, 0)
+    pdf.set_font(font_name, "B", 9)
+    pdf.cell(26, 6, str(purchase.invno), 0, 0)
+    pdf.set_font(font_name, "", 9)
+    pdf.cell(16, 6, "S. No:", 0, 0)
+    pdf.set_font(font_name, "B", 9)
+    pdf.cell(26, 6, str(purchase.serial_no or "-"), 0, 0)
+    pdf.set_font(font_name, "", 9)
+    pdf.cell(16, 6, "Date:", 0, 0)
+    pdf.set_font(font_name, "B", 9)
+    pdf.cell(0, 6, purchase.invdate.strftime("%d-%m-%Y") if purchase.invdate else "-", 0, 1)
+
+    def draw_meta_row(label_left, val_left, label_right, val_right, left_val_w=66, right_lbl_w=20):
+        start_y = pdf.get_y()
+        start_x = 15
+        lbl_w = 24
+
+        # Left label
+        pdf.set_xy(start_x, start_y)
+        pdf.set_font(font_name, "", 9)
+        pdf.cell(lbl_w, 5, label_left, 0, 0)
+
+        # Left value (multi-line dynamic wrapping)
+        pdf.set_font(font_name, "B", 9)
+        x_val = start_x + lbl_w
+        pdf.set_xy(x_val, start_y)
+        pdf.multi_cell(left_val_w, 4.5, str(val_left or "-"), border=0, align="L")
+        end_y_left = pdf.get_y()
+
+        # Right label & value
+        x_right = x_val + left_val_w + 2
+        pdf.set_xy(x_right, start_y)
+        pdf.set_font(font_name, "", 9)
+        pdf.cell(right_lbl_w, 5, label_right, 0, 0)
+        pdf.set_font(font_name, "B", 9)
+        val_right_w = pdf.w - 15 - (x_right + right_lbl_w)
+        pdf.multi_cell(val_right_w, 4.5, str(val_right or "-"), border=0, align="L")
+        end_y_right = pdf.get_y()
+
+        next_y = max(end_y_left, end_y_right, start_y + 5.5) + 0.8
+        pdf.set_xy(start_x, next_y)
+        return next_y
+
+    party_name = purchase.party.partyname if purchase.party else "-"
+    veh_no = purchase.vehicleno or "-"
+    firm_name = purchase.firm.firmname if purchase.firm else "-"
+    broker_name = purchase.broker.brokername if purchase.broker else "-"
+
+    draw_meta_row("Party:", party_name, "Vehicle:", veh_no)
+    draw_meta_row("Firm:", firm_name, "Broker:", broker_name)
+
+    if getattr(purchase, "awakno", None):
+        pdf.set_font(font_name, "", 9)
+        pdf.cell(24, 6, "Awak No:", 0, 0)
+        pdf.set_font(font_name, "B", 9)
+        pdf.cell(40, 6, str(purchase.awakno), 0, 0)
+    if getattr(purchase, "extra", None):
+        pdf.set_font(font_name, "", 9)
+        pdf.cell(20, 6, "RST No:", 0, 0)
+        pdf.set_font(font_name, "B", 9)
+        pdf.cell(0, 6, str(purchase.extra), 0, 1)
+    elif getattr(purchase, "awakno", None):
+        pdf.ln(6)
+
+    pdf.ln(2)
+
+    # Pre-scan details to determine column visibility
+    details_list = list(details)
+    has_lot = any(bool(getattr(d, 'lotno', None) and str(d.lotno).strip() and str(d.lotno).strip() != '-') for d in details_list)
+    has_bn = any(float(getattr(d, 'bn', 0) or 0) > 0 for d in details_list)
+    has_bo = any(float(getattr(d, 'bo', 0) or 0) > 0 for d in details_list)
+    has_tbwt = any(float(getattr(d, 'tbwt', 0) or 0) > 0 for d in details_list)
+
+    # Base printable width: 180mm (A4 width 210 - 30 margins)
+    # Dynamically build columns and allocate width cleanly
+    col_defs = []
+    if has_lot:
+        col_defs.append(("Lot No", 22, "L", lambda d: str(d.lotno or "-")))
+    col_defs.append(("Item", 45, "L", lambda d: str(d.item.item_name if d.item else "")))
+    col_defs.append(("Bora", 18, "R", lambda d: (f"{d.bora:.0f} (0.58)" if getattr(d, 'bora_type', 'RETURN') == 'PURCHASE' and float(getattr(d, 'bnwt', 0) or 0.58) == 0.58 else (f"{d.bora:.0f} ({float(getattr(d, 'bnwt', 0)):.2f})" if getattr(d, 'bora_type', 'RETURN') == 'PURCHASE' else f"{d.bora:.0f}"))))
+    if has_bn:
+        col_defs.append(("BN", 15, "R", lambda d: f"{d.bn:.0f}"))
+    if has_bo:
+        col_defs.append(("BO", 15, "R", lambda d: f"{d.bo:.0f}"))
+    if has_tbwt:
+        col_defs.append(("TBWt", 18, "R", lambda d: f"{d.tbwt:.2f}"))
+    col_defs.append(("Net Qty", 25, "R", lambda d: f"{d.qty:.2f}"))
+    col_defs.append(("Rate", 22, "R", lambda d: f"{d.rate:.2f}"))
+    col_defs.append(("Amount", 28, "R", lambda d: f"{d.amount:.2f}"))
+
+    # Scale column widths proportionally to exactly 180mm
+    total_w = sum(w for _, w, _, _ in col_defs)
+    widths = [round((w / total_w) * 180.0, 1) for _, w, _, _ in col_defs]
+    diff = 180.0 - sum(widths)
+    widths[-1] = round(widths[-1] + diff, 1)
+
+    pdf.set_fill_color(230, 240, 255)
+    pdf.set_draw_color(180, 195, 215)
+    pdf.set_line_width(0.2)
+    pdf.set_font(font_name, "B", 8.5)
+    for i, (h, _, _, _) in enumerate(col_defs):
+        pdf.cell(widths[i], 7, h, border=1, align="C", fill=True)
+    pdf.ln(7)
+
+    # Table rows
+    pdf.set_font(font_name, "", 8.5)
+    for d in details_list:
+        for i, (_, _, align, val_func) in enumerate(col_defs):
+            pdf.cell(widths[i], 6, val_func(d), border=1, align=align)
+        pdf.ln(6)
+
+    pdf.ln(4)
+
+    # Totals block on right side
+    right_x = pdf.w - 15 - 85
+    pdf.set_x(right_x)
+
+    lines = [
+        ("Gross Amount", f"{purchase.totalamt:.2f}"),
+    ]
+    batav_val = getattr(purchase, 'batavamt', 0) or 0
+    if batav_val:
+        lines.append((f"Batav ({purchase.batavpercent:.2f}%) (-)", f"{batav_val:.2f}"))
+    if getattr(purchase, 'bora_amt', 0):
+        purchase_items = [d for d in details if getattr(d, 'bora_type', 'RETURN') == 'PURCHASE' and getattr(d, 'bora_amt', 0)]
+        if len(purchase_items) == 1:
+            pi = purchase_items[0]
+            bora_label = f"Bora Amount ({pi.bora_rate:.2f} x {pi.bn:.0f}) (+)"
+        elif len(purchase_items) > 1:
+            tot_bn = sum(getattr(d, 'bn', 0) for d in purchase_items)
+            avg_rate = (purchase.bora_amt / tot_bn) if tot_bn else Decimal('0')
+            bora_label = f"Bora Amount ({avg_rate:.2f} x {tot_bn:.0f}) (+)"
+        else:
+            bora_label = "Bora Amount (+)"
+        lines.append((bora_label, f"{purchase.bora_amt:.2f}"))
+    dr_val = getattr(purchase, 'dramt', 0) or 0
+    if dr_val:
+        lines.append((f"Dalali ({purchase.dr:.2f}/Q) (+)", f"{dr_val:.2f}"))
+    qi_val = getattr(purchase, 'qi', 0) or 0
+    if qi_val:
+        lines.append(("Per Lot Expenses (-)", f"{qi_val:.2f}"))
+    other_val = getattr(purchase, 'other', 0) or 0
+    if other_val:
+        lines.append((f"Other ({getattr(purchase, 'other_sign', '-')})", f"{other_val:.2f}"))
+    adv_val = getattr(purchase, 'advance', 0) or 0
+    if adv_val:
+        lines.append((f"Advance ({getattr(purchase, 'advance_sign', '-')})", f"{adv_val:.2f}"))
+    lines.append(("Net Amount", f"{purchase.netamt:.2f}"))
+
+    for label, val in lines:
+        pdf.set_x(right_x)
+        is_net = (label == "Net Amount")
+        pdf.set_font(font_name, "B" if is_net else "", 9)
+        pdf.cell(56, 6, label, border=0, align="R")
+        pdf.cell(29, 6, val, border=0, align="R")
+        pdf.ln(6)
+
+    # Footer note
+    pdf.ln(4)
+    pdf.set_x(15)
+    pdf.set_font(font_name, "I", 8)
+    pdf.cell(0, 5, "This is a system generated invoice.", 0, 1)
+
+    buf = io.BytesIO()
+    pdf.output(buf)
+    buf.seek(0)
+    resp = HttpResponse(buf.read(), content_type="application/pdf")
+    from django.utils.text import slugify
+    party_slug = slugify(purchase.party.partyname if purchase.party else "party") or "party"
+    resp["Content-Disposition"] = f'inline; filename="purchase_invoice_{purchase.invno}_{party_slug}.pdf"'
+    return resp
+
+
+@login_required
 def party_view(request, pk=None):
     # Only fetch inside current org
     assert getattr(request, "current_org", None) is not None, "current_org missing"
@@ -2474,6 +3806,7 @@ def party_view(request, pk=None):
 
 
 
+@login_required
 def party_delete(request, pk):
     """Safely delete a Party — show message if linked to transactions."""
     party = get_object_or_404(HeadParty, pk=pk)
@@ -2489,6 +3822,7 @@ def party_delete(request, pk):
     return redirect('party')
 
 
+@login_required
 def broker_view(request, pk=None):
     # Only fetch inside current org (same as party_view)
     assert getattr(request, "current_org", None) is not None, "current_org missing"
@@ -2557,6 +3891,7 @@ def broker_view(request, pk=None):
 
     })
 # Delete Broker
+@login_required
 def broker_delete(request, pk):
     """Safely delete a Broker — show warning if linked to transactions."""
     broker = get_object_or_404(Broker, pk=pk)
@@ -2573,6 +3908,7 @@ def broker_delete(request, pk):
 
     return redirect('broker')
 
+@login_required
 def firm_view(request, pk=None):
     """
     Manage firms. Supports `?next=sale|purchase|daily` to return to calling form after save.
@@ -2645,6 +3981,7 @@ def firm_view(request, pk=None):
 
 
 @require_POST
+@login_required
 def firm_delete(request, pk):
     firm = get_object_or_404(Firm, pk=pk)
     firm.delete()
@@ -2656,6 +3993,7 @@ def dashboard(request):
     return render(request, 'brokerapp/dashboard.html')
 
 
+@login_required
 def item_view(request, pk=None):
     # Only fetch inside current org (same as party_view / broker_view)
     assert getattr(request, "current_org", None) is not None, "current_org missing"
@@ -2748,11 +4086,21 @@ def item_view(request, pk=None):
 
 @require_GET
 
+@login_required
 def daily_page_view(request):
     """
-    Show daily page for selected date (via ?date=YYYY-MM-DD) scoped to current org.
-    If no date provided, default to today.
+    Show Voucher Entry (Khata Entry) / Daily Page.
+    Supports 3 modes:
+      - mode: 'date', 'party', or 'broker' (default 'date' if not specified or unrecognized)
+      - entity_id: party primary key or broker primary key
+      - date: YYYY-MM-DD
     """
+    mode = request.GET.get('mode', 'date').strip().lower()
+    if mode not in ('date', 'party', 'broker'):
+        mode = 'date'
+
+    entity_id = request.GET.get('entity_id', '').strip()
+
     date_str = request.GET.get('date', '').strip()
     if date_str:
         try:
@@ -2762,11 +4110,11 @@ def daily_page_view(request):
     else:
         selected_date = timezone.localdate()
 
-    # Only current org choices
+    # Choices scoped to current org
     parties = HeadParty.objects.filter(org=request.current_org).order_by('partyname')
     brokers = Broker.objects.filter(org=request.current_org).order_by('brokername')
 
-    # Firms for dropdown (scope to org if Firm has org FK, otherwise use all)
+    # Firms for dropdown
     try:
         firm_field_names = [f.name for f in Firm._meta.get_fields()]
         if 'org' in firm_field_names:
@@ -2776,75 +4124,181 @@ def daily_page_view(request):
     except Exception:
         firms = Firm.objects.all().order_by('firmname')
 
-    # DailyPage for current org + selected date
-    daily_page = DailyPage.objects.filter(
-        org=request.current_org,
-        date=selected_date
-    ).first()
-
     def serialize_entry(e):
-        # party_name (works if e.party is FK or string)
+        entry_date = None
+        if getattr(e, 'daily_page', None) and getattr(e.daily_page, 'date', None):
+            entry_date = e.daily_page.date.strftime('%Y-%m-%d')
+        elif getattr(e, 'created_at', None):
+            entry_date = e.created_at.strftime('%Y-%m-%d')
+
         party_name = ''
         if getattr(e, 'party', None):
-            party_name = getattr(getattr(e, 'party', None), 'partyname', None) or getattr(e, 'party', None) or ''
+            party_name = getattr(getattr(e, 'party', None), 'partyname', None) or str(e.party)
         else:
             party_name = getattr(e, 'party_name', '') or ''
 
-        # broker_name (works if e.broker is FK or string)
         broker_name = ''
         if getattr(e, 'broker', None):
-            broker_name = getattr(getattr(e, 'broker', None), 'brokername', None) or getattr(e, 'broker', None) or ''
+            broker_name = getattr(getattr(e, 'broker', None), 'brokername', None) or str(e.broker)
         else:
             broker_name = getattr(e, 'broker_name', '') or ''
 
-        # firm_name (works if e.firm is FK or there is a firm_name string field)
         firm_name = ''
         if getattr(e, 'firm', None):
-            firm_name = getattr(getattr(e, 'firm', None), 'firmname', None) or getattr(e, 'firm', None) or ''
+            firm_name = getattr(getattr(e, 'firm', None), 'firmname', None) or str(e.firm)
         else:
             firm_name = getattr(e, 'firm_name', '') or ''
 
+        party_id_val = getattr(getattr(e, 'party', None), 'pk', '') or ''
+        broker_id_val = getattr(getattr(e, 'broker', None), 'pk', '') or ''
+        firm_id_val = getattr(getattr(e, 'firm', None), 'pk', '') or ''
+
         return {
             'entry_no': e.entry_no,
+            'date': entry_date or (selected_date.strftime('%Y-%m-%d') if selected_date else ''),
+            'party_id': party_id_val,
             'party_name': party_name,
+            'broker_id': broker_id_val,
             'broker_name': broker_name,
+            'firm_id': firm_id_val,
             'firm_name': firm_name,
+            'through': getattr(e, 'through', '') or '',
             'amount': e.amount,
-            'remark': e.remark,
+            'remark': e.remark or '',
         }
-        # Add debug print
-        # print(f"DEBUG: Entry {e.entry_no}: BrokerObj={getattr(e, 'broker', 'NONE')}, BrokerName={broker_name}")
 
     jama_entries = []
     naame_entries = []
+    selected_entity = None
+    balance_info = None
 
-    if daily_page:
-        # Build safe select_related list based on actual fields on the entry model
-        try:
-            jama_model = daily_page.jama_entries.model
-            naame_model = daily_page.naame_entries.model
+    if mode == 'party' and entity_id:
+        selected_entity = HeadParty.objects.filter(org=request.current_org, pk=entity_id).first()
+        if selected_entity:
+            jama_qs = JamaEntry.objects.filter(
+                daily_page__org=request.current_org,
+                party=selected_entity
+            ).select_related('daily_page', 'party', 'broker', 'firm').order_by('daily_page__date', 'entry_no')
 
-            def safe_select_qs(qs, model):
-                field_names = [f.name for f in model._meta.get_fields()]
-                rels = [name for name in ('party', 'broker', 'firm') if name in field_names]
-                if rels:
-                    return qs.select_related(*rels).all()
-                return qs.all()
+            naame_qs = NaameEntry.objects.filter(
+                daily_page__org=request.current_org,
+                party=selected_entity
+            ).select_related('daily_page', 'party', 'broker', 'firm').order_by('daily_page__date', 'entry_no')
 
-            jama_qs = safe_select_qs(daily_page.jama_entries, jama_model)
-            naame_qs = safe_select_qs(daily_page.naame_entries, naame_model)
-        except Exception:
-            # Fallback: no select_related
-            jama_qs = daily_page.jama_entries.all()
-            naame_qs = daily_page.naame_entries.all()
+            jama_entries = [serialize_entry(j) for j in jama_qs]
+            naame_entries = [serialize_entry(n) for n in naame_qs]
 
-        jama_entries = [serialize_entry(j) for j in jama_qs]
-        naame_entries = [serialize_entry(n) for n in naame_qs]
+            # Calculate quick balance for party
+            # Party Balance = (OpeningDr - OpeningCr) + Sales - Purchases + Naame - Jama
+            op_dr = Decimal(str(getattr(selected_entity, 'openingdebit', 0) or 0))
+            op_cr = Decimal(str(getattr(selected_entity, 'openingcredit', 0) or 0))
+            opening = op_dr - op_cr
+            sales_amt = SaleMaster.objects.filter(org=request.current_org, party=selected_entity).aggregate(t=Sum('netamt'))['t'] or Decimal('0')
+            purchases_amt = PurchaseMaster.objects.filter(org=request.current_org, party=selected_entity).aggregate(t=Sum('netamt'))['t'] or Decimal('0')
+            tot_jama = sum(Decimal(str(j['amount'] or 0)) for j in jama_entries)
+            tot_naame = sum(Decimal(str(n['amount'] or 0)) for n in naame_entries)
+            current_bal = opening + sales_amt - purchases_amt + tot_naame - tot_jama
+
+            balance_info = {
+                'entity_name': selected_entity.partyname,
+                'mode': 'party',
+                'tot_jama': tot_jama,
+                'tot_naame': tot_naame,
+                'current_balance': current_bal,
+                'balance_type': 'Dr' if current_bal >= 0 else 'Cr',
+                'abs_balance': abs(current_bal),
+            }
+
+    elif mode == 'broker' and entity_id:
+        selected_entity = Broker.objects.filter(org=request.current_org, pk=entity_id).first()
+        if selected_entity:
+            jama_qs = JamaEntry.objects.filter(
+                daily_page__org=request.current_org,
+                broker=selected_entity
+            ).select_related('daily_page', 'party', 'broker', 'firm').order_by('daily_page__date', 'entry_no')
+
+            naame_qs = NaameEntry.objects.filter(
+                daily_page__org=request.current_org,
+                broker=selected_entity
+            ).select_related('daily_page', 'party', 'broker', 'firm').order_by('daily_page__date', 'entry_no')
+
+            jama_entries = [serialize_entry(j) for j in jama_qs]
+            naame_entries = [serialize_entry(n) for n in naame_qs]
+
+            # Quick balance for broker:
+            # Opening + Naame + Sales(brokerage) - Jama - Purchases(brokerage)
+            op_dr = Decimal(str(getattr(selected_entity, 'openingdebit', 0) or 0))
+            op_cr = Decimal(str(getattr(selected_entity, 'openingcredit', 0) or 0))
+            opening = op_dr - op_cr
+            sales_dr = SaleMaster.objects.filter(org=request.current_org, broker=selected_entity).aggregate(t=Sum('netamt'))['t'] or Decimal('0')
+            purch_cr = PurchaseMaster.objects.filter(org=request.current_org, broker=selected_entity).aggregate(t=Sum('netamt'))['t'] or Decimal('0')
+            tot_jama = sum(Decimal(str(j['amount'] or 0)) for j in jama_entries)
+            tot_naame = sum(Decimal(str(n['amount'] or 0)) for n in naame_entries)
+            current_bal = opening + tot_naame + sales_dr - tot_jama - purch_cr
+
+            balance_info = {
+                'entity_name': selected_entity.brokername,
+                'mode': 'broker',
+                'tot_jama': tot_jama,
+                'tot_naame': tot_naame,
+                'current_balance': current_bal,
+                'balance_type': 'Dr' if current_bal >= 0 else 'Cr',
+                'abs_balance': abs(current_bal),
+            }
+
+    # If mode == 'date' or no entity is selected, load all entries for selected_date
+    if mode == 'date' or not selected_entity:
+        daily_page = DailyPage.objects.filter(
+            org=request.current_org,
+            date=selected_date
+        ).first()
+
+        if daily_page:
+            try:
+                jama_model = daily_page.jama_entries.model
+                naame_model = daily_page.naame_entries.model
+
+                def safe_select_qs(qs, model):
+                    field_names = [f.name for f in model._meta.get_fields()]
+                    rels = [name for name in ('party', 'broker', 'firm') if name in field_names]
+                    if rels:
+                        return qs.select_related(*rels).all()
+                    return qs.all()
+
+                jama_qs = safe_select_qs(daily_page.jama_entries, jama_model).order_by('entry_no')
+                naame_qs = safe_select_qs(daily_page.naame_entries, naame_model).order_by('entry_no')
+            except Exception:
+                jama_qs = daily_page.jama_entries.all().order_by('entry_no')
+                naame_qs = daily_page.naame_entries.all().order_by('entry_no')
+
+            jama_entries = [serialize_entry(j) for j in jama_qs]
+            naame_entries = [serialize_entry(n) for n in naame_qs]
 
     no_entries = not (jama_entries or naame_entries)
 
     context = {
         'selected_date': selected_date,
+        'mode': mode,
+        'entity_id': entity_id,
+        'selected_entity': selected_entity,
+        'balance_info': balance_info,
+        'parties': parties,
+        'brokers': brokers,
+        'firms': firms,
+        'jama_entries': jama_entries,
+        'naame_entries': naame_entries,
+        'no_entries': no_entries,
+    }
+    return render(request, 'brokerapp/daily_page.html', context)
+
+    no_entries = not (jama_entries or naame_entries)
+
+    context = {
+        'selected_date': selected_date,
+        'mode': mode,
+        'entity_id': entity_id,
+        'selected_entity': selected_entity,
+        'balance_info': balance_info,
         'parties': parties,
         'brokers': brokers,
         'firms': firms,
@@ -2855,40 +4309,37 @@ def daily_page_view(request):
     return render(request, 'brokerapp/daily_page.html', context)
 
 @require_GET
-
+@login_required
 def daily_page_show(request):
     """
-    JSON endpoint: ?date=YYYY-MM-DD (optional; if missing -> today)
-    Response: { "date": "...", "jama": [...], "naame": [...] }
+    JSON endpoint:
+    Supports:
+      - mode: 'party' or 'broker'
+      - entity_id: party_id or broker_id
+      - date: YYYY-MM-DD (optional; if missing -> today)
+    Response: { "date": "...", "mode": "...", "entity_id": "...", "jama": [...], "naame": [...] }
     """
+    mode = request.GET.get('mode', 'party').strip()
+    entity_id = request.GET.get('entity_id', '').strip()
     d = request.GET.get('date', '').strip()
 
-    # default to today if missing or invalid
-    if not d:
-        date_obj = timezone.localdate()
-    else:
-        try:
-            date_obj = datetime.strptime(d, '%Y-%m-%d').date()
-        except ValueError:
-            return JsonResponse({'error': 'invalid date format, expected YYYY-MM-DD'}, status=400)
-
-    # scope to current org
-    daily_page = DailyPage.objects.filter(org=request.current_org, date=date_obj).first()
-
     def serialize_entry(entry):
-        # Party
+        entry_date = None
+        if getattr(entry, 'daily_page', None) and getattr(entry.daily_page, 'date', None):
+            entry_date = entry.daily_page.date.strftime('%Y-%m-%d')
+        elif getattr(entry, 'created_at', None):
+            entry_date = entry.created_at.strftime('%Y-%m-%d')
+
         if getattr(entry, 'party', None):
             party_name = getattr(getattr(entry, 'party', None), 'partyname', None) or str(entry.party)
         else:
             party_name = getattr(entry, 'party_name', '') or ''
 
-        # Broker
         if getattr(entry, 'broker', None):
             broker_name = getattr(getattr(entry, 'broker', None), 'brokername', None) or str(entry.broker)
         else:
             broker_name = getattr(entry, 'broker_name', '') or ''
 
-        # Firm (works for FK `firm` or string `firm_name`)
         if getattr(entry, 'firm', None):
             firm_name = getattr(getattr(entry, 'firm', None), 'firmname', None) or str(entry.firm)
         else:
@@ -2896,9 +4347,11 @@ def daily_page_show(request):
 
         return {
             'entry_no': entry.entry_no,
+            'date': entry_date or '',
             'party_name': party_name,
             'broker_name': broker_name,
             'firm_name': firm_name,
+            'through': getattr(entry, 'through', '') or '',
             'amount': float(entry.amount or 0),
             'remark': entry.remark or '',
             'created_at': entry.created_at.isoformat() if getattr(entry, 'created_at', None) else None,
@@ -2907,35 +4360,44 @@ def daily_page_show(request):
     jama = []
     naame = []
 
-    if daily_page:
-        # Build safe select_related based on the actual fields on the entry models
+    if entity_id:
+        if mode == 'party':
+            party_obj = HeadParty.objects.filter(org=request.current_org, pk=entity_id).first()
+            if party_obj:
+                jama_qs = JamaEntry.objects.filter(daily_page__org=request.current_org, party=party_obj).select_related('daily_page', 'party', 'broker', 'firm').order_by('daily_page__date', 'entry_no')
+                naame_qs = NaameEntry.objects.filter(daily_page__org=request.current_org, party=party_obj).select_related('daily_page', 'party', 'broker', 'firm').order_by('daily_page__date', 'entry_no')
+                jama = [serialize_entry(j) for j in jama_qs]
+                naame = [serialize_entry(n) for n in naame_qs]
+        elif mode == 'broker':
+            broker_obj = Broker.objects.filter(org=request.current_org, pk=entity_id).first()
+            if broker_obj:
+                jama_qs = JamaEntry.objects.filter(daily_page__org=request.current_org, broker=broker_obj).select_related('daily_page', 'party', 'broker', 'firm').order_by('daily_page__date', 'entry_no')
+                naame_qs = NaameEntry.objects.filter(daily_page__org=request.current_org, broker=broker_obj).select_related('daily_page', 'party', 'broker', 'firm').order_by('daily_page__date', 'entry_no')
+                jama = [serialize_entry(j) for j in jama_qs]
+                naame = [serialize_entry(n) for n in naame_qs]
+
+        return JsonResponse({
+            'mode': mode,
+            'entity_id': entity_id,
+            'jama': jama,
+            'naame': naame,
+        })
+
+    # Default to date lookup
+    if not d:
+        date_obj = timezone.localdate()
+    else:
         try:
-            jama_model = daily_page.jama_entries.model
-            naame_model = daily_page.naame_entries.model
+            date_obj = datetime.strptime(d, '%Y-%m-%d').date()
+        except ValueError:
+            return JsonResponse({'error': 'invalid date format, expected YYYY-MM-DD'}, status=400)
 
-            def safe_qs(qs, model):
-                field_names = [f.name for f in model._meta.get_fields()]
-                rels = [name for name in ('party', 'broker', 'firm') if name in field_names]
-                if rels:
-                    return qs.select_related(*rels).all()
-                return qs.all()
-
-            jama_qs = safe_qs(daily_page.jama_entries, jama_model)
-            naame_qs = safe_qs(daily_page.naame_entries, naame_model)
-        except Exception:
-            jama_qs = daily_page.jama_entries.all()
-            naame_qs = daily_page.naame_entries.all()
-
+    daily_page = DailyPage.objects.filter(org=request.current_org, date=date_obj).first()
+    if daily_page:
+        jama_qs = daily_page.jama_entries.select_related('daily_page', 'party', 'broker', 'firm').order_by('entry_no')
+        naame_qs = daily_page.naame_entries.select_related('daily_page', 'party', 'broker', 'firm').order_by('entry_no')
         jama = [serialize_entry(j) for j in jama_qs]
         naame = [serialize_entry(n) for n in naame_qs]
-
-    if not jama and not naame:
-        return JsonResponse({
-            'date': date_obj.strftime('%Y-%m-%d'),
-            'message': 'No entry on that day',
-            'jama': [],
-            'naame': [],
-        })
 
     return JsonResponse({
         'date': date_obj.strftime('%Y-%m-%d'),
@@ -2945,32 +4407,38 @@ def daily_page_show(request):
 
     
 @require_POST
-
+@login_required
 def daily_page_jama_add(request):
-    # expects: date, party (pk), broker (pk), firm (pk, optional), amount, remark (optional)
-    date_str = request.POST.get('date')
+    # expects: date (per-line), party (pk), broker (pk), firm (pk, optional), amount, through (optional), remark (optional)
+    date_str = (request.POST.get('date') or '').strip()
     party_id = request.POST.get('party')
     broker_id = request.POST.get('broker')
-    firm_id = request.POST.get('firm')   # NEW: optional
+    firm_id = request.POST.get('firm')   # optional
+    through = (request.POST.get('through') or '').strip()
     amount = request.POST.get('amount')
     remark = (request.POST.get('remark') or '').strip()
 
-    if not (date_str and party_id and amount):
-        return JsonResponse({'error': 'Missing required fields (date/party/amount)'}, status=400)
+    if not (amount and (party_id or broker_id)):
+        return JsonResponse({'error': 'Missing required fields (amount and party or broker)'}, status=400)
 
     try:
-        date_obj = datetime.strptime(date_str, '%Y-%m-%d').date()
+        if date_str:
+            date_obj = datetime.strptime(date_str, '%Y-%m-%d').date()
+        else:
+            date_obj = timezone.localdate()
         amt = float(amount)
     except Exception:
-        return JsonResponse({'error': 'Invalid input'}, status=400)
+        return JsonResponse({'error': 'Invalid input date or amount'}, status=400)
 
-    # Party/Broker must belong to current org (broker optional if your UI allows blank)
-    party = get_object_or_404(HeadParty, pk=party_id, org=request.current_org)
+    # Party/Broker must belong to current org
+    party = None
+    if party_id:
+        party = get_object_or_404(HeadParty, pk=party_id, org=request.current_org)
     broker = None
     if broker_id:
         broker = get_object_or_404(Broker, pk=broker_id, org=request.current_org)
 
-    # Resolve firm (optional). Be defensive: Firm model may or may not have 'org' field.
+    # Resolve firm (optional)
     firm_obj = None
     firm_name_text = ''
     if firm_id:
@@ -2985,21 +4453,41 @@ def daily_page_jama_add(request):
             firm_obj = None
             firm_name_text = firm_id  # fallback to posted value
 
+    # Duplicate check: check if an entry with this entity already exists on this date
+    existing_filter = {'daily_page__org': request.current_org, 'daily_page__date': date_obj}
+    existing_entry = None
+    dup_label = ""
+    if broker and party:
+        existing_entry = JamaEntry.objects.filter(**existing_filter, broker=broker, party=party).first()
+        dup_label = f"Broker '{broker.brokername}' and Party '{party.partyname}'"
+    elif broker:
+        existing_entry = JamaEntry.objects.filter(**existing_filter, broker=broker).first()
+        dup_label = f"Broker '{broker.brokername}'"
+    elif party:
+        existing_entry = JamaEntry.objects.filter(**existing_filter, party=party).first()
+        dup_label = f"Party '{party.partyname}'"
+
+    if existing_entry:
+        return JsonResponse({
+            'error': f"{dup_label} Jama entry is already done on this day ({date_obj.strftime('%d/%m/%Y')}). Opening in edit view.",
+            'is_duplicate': True,
+            'existing_entry_no': existing_entry.entry_no,
+            'entry_type': 'jama'
+        }, status=409)
+
     with transaction.atomic():
-        # DailyPage is per (org, date)
         daily_page, _ = DailyPage.objects.get_or_create(org=request.current_org, date=date_obj)
 
-        # Prepare entry kwargs dynamically (support both FK 'firm' or string 'firm_name')
         entry_kwargs = {
             'daily_page': daily_page,
             'party': party,
+            'through': through,
             'amount': amt,
             'remark': remark,
         }
         if broker is not None:
             entry_kwargs['broker'] = broker
 
-        # Detect JamaEntry fields
         try:
             entry_field_names = [f.name for f in JamaEntry._meta.get_fields()]
         except Exception:
@@ -3007,51 +4495,58 @@ def daily_page_jama_add(request):
 
         if firm_id:
             if 'firm' in entry_field_names:
-                entry_kwargs['firm'] = firm_obj  # may be None if resolution failed
+                entry_kwargs['firm'] = firm_obj
             elif 'firm_name' in entry_field_names:
                 entry_kwargs['firm_name'] = firm_name_text
-            # otherwise ignore if neither field present
 
         entry = JamaEntry.objects.create(**entry_kwargs)
 
     data = {
         'entry_no': entry.entry_no,
-        'party_name': party.partyname,
+        'date': date_obj.strftime('%Y-%m-%d'),
+        'party_name': party.partyname if party else '',
         'broker_name': broker.brokername if broker else '',
         'firm_name': firm_name_text,
+        'through': entry.through or '',
         'amount': f"{entry.amount:.2f}",
-        'remark': entry.remark,
+        'remark': entry.remark or '',
     }
     return JsonResponse({'success': True, 'entry': data})
 
 
 @require_POST
-
+@login_required
 def daily_page_naame_add(request):
-    # expects: date, party (pk), broker (pk), firm (pk, optional), amount, remark (optional)
-    date_str = request.POST.get('date')
+    # expects: date (per-line), party (pk), broker (pk), firm (pk, optional), amount, through (optional), remark (optional)
+    date_str = (request.POST.get('date') or '').strip()
     party_id = request.POST.get('party')
     broker_id = request.POST.get('broker')
-    firm_id = request.POST.get('firm')   # NEW: optional
+    firm_id = request.POST.get('firm')   # optional
+    through = (request.POST.get('through') or '').strip()
     amount = request.POST.get('amount')
     remark = (request.POST.get('remark') or '').strip()
 
-    if not (date_str and party_id and amount):
-        return JsonResponse({'error': 'Missing required fields (date/party/amount)'}, status=400)
+    if not (amount and (party_id or broker_id)):
+        return JsonResponse({'error': 'Missing required fields (amount and party or broker)'}, status=400)
 
     try:
-        date_obj = datetime.strptime(date_str, '%Y-%m-%d').date()
+        if date_str:
+            date_obj = datetime.strptime(date_str, '%Y-%m-%d').date()
+        else:
+            date_obj = timezone.localdate()
         amt = float(amount)
     except Exception:
-        return JsonResponse({'error': 'Invalid input'}, status=400)
+        return JsonResponse({'error': 'Invalid input date or amount'}, status=400)
 
     # Scoped lookups
-    party = get_object_or_404(HeadParty, pk=party_id, org=request.current_org)
+    party = None
+    if party_id:
+        party = get_object_or_404(HeadParty, pk=party_id, org=request.current_org)
     broker = None
     if broker_id:
         broker = get_object_or_404(Broker, pk=broker_id, org=request.current_org)
 
-    # Resolve firm (optional) - defensive about Firm model shape
+    # Resolve firm (optional)
     firm_obj = None
     firm_name_text = ''
     if firm_id:
@@ -3066,19 +4561,41 @@ def daily_page_naame_add(request):
             firm_obj = None
             firm_name_text = firm_id
 
+    # Duplicate check: check if an entry with this entity already exists on this date
+    existing_filter = {'daily_page__org': request.current_org, 'daily_page__date': date_obj}
+    existing_entry = None
+    dup_label = ""
+    if broker and party:
+        existing_entry = NaameEntry.objects.filter(**existing_filter, broker=broker, party=party).first()
+        dup_label = f"Broker '{broker.brokername}' and Party '{party.partyname}'"
+    elif broker:
+        existing_entry = NaameEntry.objects.filter(**existing_filter, broker=broker).first()
+        dup_label = f"Broker '{broker.brokername}'"
+    elif party:
+        existing_entry = NaameEntry.objects.filter(**existing_filter, party=party).first()
+        dup_label = f"Party '{party.partyname}'"
+
+    if existing_entry:
+        return JsonResponse({
+            'error': f"{dup_label} Naame entry is already done on this day ({date_obj.strftime('%d/%m/%Y')}). Opening in edit view.",
+            'is_duplicate': True,
+            'existing_entry_no': existing_entry.entry_no,
+            'entry_type': 'naame'
+        }, status=409)
+
     with transaction.atomic():
         daily_page, _ = DailyPage.objects.get_or_create(org=request.current_org, date=date_obj)
 
         entry_kwargs = {
             'daily_page': daily_page,
             'party': party,
+            'through': through,
             'amount': amt,
             'remark': remark,
         }
         if broker is not None:
             entry_kwargs['broker'] = broker
 
-        # Detect NaameEntry fields (support FK 'firm' or string 'firm_name')
         try:
             entry_field_names = [f.name for f in NaameEntry._meta.get_fields()]
         except Exception:
@@ -3094,21 +4611,25 @@ def daily_page_naame_add(request):
 
     data = {
         'entry_no': entry.entry_no,
-        'party_name': party.partyname,
+        'date': date_obj.strftime('%Y-%m-%d'),
+        'party_name': party.partyname if party else '',
         'broker_name': broker.brokername if broker else '',
         'firm_name': firm_name_text,
+        'through': entry.through or '',
         'amount': f"{entry.amount:.2f}",
-        'remark': entry.remark,
+        'remark': entry.remark or '',
     }
     return JsonResponse({'success': True, 'entry': data})
 
 @require_POST
+@login_required
 def daily_page_jama_delete(request, entry_no):
     entry = get_object_or_404(JamaEntry, entry_no=entry_no, daily_page__org=request.current_org)
     entry.delete()
     return JsonResponse({'success': True, 'entry_no': entry_no})
 
 @require_POST
+@login_required
 def daily_page_jama_update(request):
     entry_no = request.POST.get("entry_no")
     if not entry_no:
@@ -3122,12 +4643,17 @@ def daily_page_jama_update(request):
             if request.POST.get("amount") not in (None, ''):
                 entry.amount = request.POST.get("amount")
             entry.remark = request.POST.get("remark", "") or ""
+            if "through" in request.POST:
+                entry.through = (request.POST.get("through") or "").strip()
 
             # party: use get_object_or_404 to ensure org consistency, similar to Add
             party_val = request.POST.get("party")
             if party_val:
                 entry.party = get_object_or_404(HeadParty, pk=party_val, org=request.current_org)
                 # clear fallback name since we have a valid FK
+                entry.party_name = ""
+            elif "party" in request.POST and request.POST.get("party") == "":
+                entry.party = None
                 entry.party_name = ""
 
             # broker: use FK. Broker PK is brokername string.
@@ -3154,6 +4680,16 @@ def daily_page_jama_update(request):
                     entry.firm_id = None
                     entry.firm_name = firm_val or entry.firm_name
 
+            # date update if provided
+            date_val = (request.POST.get("date") or "").strip()
+            if date_val:
+                try:
+                    d_obj = datetime.strptime(date_val, "%Y-%m-%d").date()
+                    dp_obj, _ = DailyPage.objects.get_or_create(org=request.current_org, date=d_obj)
+                    entry.daily_page = dp_obj
+                except Exception:
+                    pass
+
             entry.save()
             print("DEBUG: Jama Entry saved.")
     except Exception as exc:
@@ -3166,20 +4702,25 @@ def daily_page_jama_update(request):
     else:
         saved_broker_name = getattr(entry, 'broker_name', '') or ""
 
+    entry_date = entry.daily_page.date.strftime('%Y-%m-%d') if getattr(entry, 'daily_page', None) else ''
+
     return JsonResponse({
         "success": True,
         "entry": {
             "entry_no": entry.entry_no,
+            "date": entry_date,
             "amount": str(entry.amount),
             "party_name": entry.party_name or (entry.party.partyname if entry.party else ""),
             "broker_name": saved_broker_name,
             "firm_name": entry.firm_name or "",
+            "through": entry.through or "",
             "remark": entry.remark or "",
         }
     })
 
     
 @require_POST
+@login_required
 def daily_page_naame_delete(request, entry_no):
     entry = get_object_or_404(NaameEntry, entry_no=entry_no, daily_page__org=request.current_org)
     entry.delete()
@@ -3187,6 +4728,7 @@ def daily_page_naame_delete(request, entry_no):
 
 
 @require_POST
+@login_required
 def daily_page_naame_update(request):
     entry_no = request.POST.get("entry_no")
     if not entry_no:
@@ -3199,10 +4741,15 @@ def daily_page_naame_update(request):
             if request.POST.get("amount") not in (None, ''):
                 entry.amount = request.POST.get("amount")
             entry.remark = request.POST.get("remark", "") or ""
+            if "through" in request.POST:
+                entry.through = (request.POST.get("through") or "").strip()
 
             party_val = request.POST.get("party")
             if party_val:
                 entry.party = get_object_or_404(HeadParty, pk=party_val, org=request.current_org)
+                entry.party_name = ""
+            elif "party" in request.POST and request.POST.get("party") == "":
+                entry.party = None
                 entry.party_name = ""
 
             broker_val = request.POST.get("broker")
@@ -3225,6 +4772,16 @@ def daily_page_naame_update(request):
                     entry.firm_id = None
                     entry.firm_name = firm_val or entry.firm_name
 
+            # date update if provided
+            date_val = (request.POST.get("date") or "").strip()
+            if date_val:
+                try:
+                    d_obj = datetime.strptime(date_val, "%Y-%m-%d").date()
+                    dp_obj, _ = DailyPage.objects.get_or_create(org=request.current_org, date=d_obj)
+                    entry.daily_page = dp_obj
+                except Exception:
+                    pass
+
             entry.save()
             print("DEBUG: Naame Entry saved.")
     except Exception as exc:
@@ -3236,58 +4793,92 @@ def daily_page_naame_update(request):
     else:
         saved_broker_name = getattr(entry, 'broker_name', '') or ""
 
+    entry_date = entry.daily_page.date.strftime('%Y-%m-%d') if getattr(entry, 'daily_page', None) else ''
+
     return JsonResponse({
         "success": True,
         "entry": {
             "entry_no": entry.entry_no,
+            "date": entry_date,
             "amount": str(entry.amount),
             "party_name": entry.party_name or (entry.party.partyname if entry.party else ""),
             "broker_name": saved_broker_name,
             "firm_name": entry.firm_name or "",
+            "through": entry.through or "",
             "remark": entry.remark or "",
         }
     })
     
+@login_required
 def daily_page_pdf(request):
-    date = request.GET.get('date')
-    if not date:
-        return HttpResponse("Date not provided", status=400)
+    mode = request.GET.get('mode', 'date').strip().lower()
+    entity_id = request.GET.get('entity_id', '').strip()
+    date = request.GET.get('date', '').strip()
 
-    # Query entries (keeps original filtering by date)
-    jama_entries = list(JamaEntry.objects.filter(daily_page__date=date).order_by('entry_no'))
-    naame_entries = list(NaameEntry.objects.filter(daily_page__date=date).order_by('entry_no'))
+    title_text = f"Daily Report - {date}"
+    jama_qs = JamaEntry.objects.filter(daily_page__org=request.current_org)
+    naame_qs = NaameEntry.objects.filter(daily_page__org=request.current_org)
+
+    if mode == 'party' and entity_id:
+        party_obj = HeadParty.objects.filter(org=request.current_org, pk=entity_id).first()
+        party_label = party_obj.partyname if party_obj else entity_id
+        jama_qs = jama_qs.filter(party__pk=entity_id)
+        naame_qs = naame_qs.filter(party__pk=entity_id)
+        title_text = f"Voucher Statement (Party: {party_label})"
+    elif mode == 'broker' and entity_id:
+        broker_obj = Broker.objects.filter(org=request.current_org, pk=entity_id).first()
+        broker_label = broker_obj.brokername if broker_obj else entity_id
+        jama_qs = jama_qs.filter(broker__pk=entity_id)
+        naame_qs = naame_qs.filter(broker__pk=entity_id)
+        title_text = f"Voucher Statement (Broker: {broker_label})"
+    elif date:
+        jama_qs = jama_qs.filter(daily_page__date=date)
+        naame_qs = naame_qs.filter(daily_page__date=date)
+        title_text = f"Daily Report - {date}"
+    else:
+        today_date = timezone.localdate()
+        jama_qs = jama_qs.filter(daily_page__date=today_date)
+        naame_qs = naame_qs.filter(daily_page__date=today_date)
+        title_text = f"Daily Report - {today_date}"
+
+    # Query entries
+    jama_entries = list(jama_qs.select_related('daily_page', 'party', 'broker', 'firm').order_by('daily_page__date', 'entry_no'))
+    naame_entries = list(naame_qs.select_related('daily_page', 'party', 'broker', 'firm').order_by('daily_page__date', 'entry_no'))
 
     total_jama = sum(float(j.amount or 0) for j in jama_entries)
     total_naame = sum(float(n.amount or 0) for n in naame_entries)
     diff = total_jama - total_naame
 
-    # --- PDF setup (landscape A4) ---
-    pdf = FPDF(orientation='L', unit='mm', format='A4')
-    pdf.set_auto_page_break(auto=True, margin=12)
+    # --- PDF setup (landscape A4: 297mm x 210mm) ---
+    pdf = get_unicode_pdf(orientation='L', unit='mm', format='A4')
+    font_name = getattr(pdf, 'default_font_name', 'Helvetica')
+    pdf.set_auto_page_break(auto=True, margin=15)
+    pdf.set_margins(12, 12, 12)
     pdf.add_page()
-    pdf.set_font("Arial", "B", 14)
-    pdf.cell(0, 10, f"Daily Report - {date}", ln=True, align="C")
-    pdf.ln(6)
+
+    # Title header
+    pdf.set_font(font_name, "B", 14)
+    pdf.cell(0, 8, title_text, ln=True, align="C")
+    pdf.ln(3)
 
     # Column layout (left and right table)
     left_x = 12
-    right_x = 12 + 137 + 8  # left panel width + small gap
-    panel_width = 137  # width for each table panel
+    right_x = 153  # left_x (12) + panel_width (134) + 7mm gap = 153
+    panel_width = 134  # each table panel is 134mm. 12 + 134 + 7 + 134 = 287mm (fits within 297mm - 10mm right margin)
 
-    # Column widths inside a panel (sum <= panel_width)
-    # no, party, broker, firm, amount, remark
-    w_no = 10
-    w_party = 40
-    w_broker = 30
-    w_firm = 25
-    w_amount = 20
-    w_remark = panel_width - (w_no + w_party + w_broker + w_firm + w_amount)
+    # Column widths inside a panel (sum = 134mm):
+    # No: 9, Date: 18, Party: 26, Broker: 24, Firm: 20, Through: 15, Amount: 22 = 134mm
+    w_no = 9
+    w_date = 18
+    w_party = 26
+    w_broker = 24
+    w_firm = 20
+    w_through = 15
+    w_amount = 22
 
-    # Header row height
-    hdr_h = 8
-    row_h = 8
+    hdr_h = 7
+    row_h = 6
 
-    # Helper: safe text for party/broker/firm (handles FK or stored-name)
     def txt_party(e):
         return getattr(getattr(e, 'party', None), 'partyname', None) or getattr(e, 'party_name', None) or (str(e.party) if getattr(e, 'party', None) else '')
 
@@ -3297,89 +4888,85 @@ def daily_page_pdf(request):
     def txt_firm(e):
         return getattr(getattr(e, 'firm', None), 'firmname', None) or getattr(e, 'firm_name', None) or (str(e.firm) if getattr(e, 'firm', None) else '')
 
-    # Function to draw a single panel (list of entries)
-    def draw_panel(x, y, title, entries):
-        pdf.set_xy(x, y)
-        pdf.set_font("Arial", "B", 12)
+    def txt_through(e):
+        return getattr(e, 'through', '') or ''
+
+    def fit_str(txt, maxlen):
+        s = str(txt or '').strip()
+        if len(s) > maxlen:
+            return s[:maxlen-2] + ".."
+        return s
+
+    # Function to draw a single panel (list of entries) and return ending Y position
+    def draw_panel(x, start_y, title, entries):
+        pdf.set_xy(x, start_y)
+        pdf.set_font(font_name, "B", 11)
         pdf.cell(panel_width, 6, title, ln=1)
 
         # table header
-        pdf.set_font("Arial", "B", 10)
+        pdf.set_fill_color(230, 235, 245)
+        pdf.set_font(font_name, "B", 8)
         pdf.set_xy(x, pdf.get_y())
-        pdf.cell(w_no, hdr_h, "No", border=1, align="C")
-        pdf.cell(w_party, hdr_h, "Party", border=1, align="L")
-        pdf.cell(w_broker, hdr_h, "Broker", border=1, align="L")
-        pdf.cell(w_firm, hdr_h, "Firm", border=1, align="L")
-        pdf.cell(w_amount, hdr_h, "Amount", border=1, align="R")
-        pdf.cell(w_remark, hdr_h, "Remark", border=1, align="L")
+        pdf.cell(w_no, hdr_h, "No", border=1, align="C", fill=True)
+        pdf.cell(w_date, hdr_h, "Date", border=1, align="C", fill=True)
+        pdf.cell(w_party, hdr_h, "Party", border=1, align="L", fill=True)
+        pdf.cell(w_broker, hdr_h, "Broker", border=1, align="L", fill=True)
+        pdf.cell(w_firm, hdr_h, "Firm", border=1, align="L", fill=True)
+        pdf.cell(w_through, hdr_h, "Through", border=1, align="L", fill=True)
+        pdf.cell(w_amount, hdr_h, "Amount", border=1, align="R", fill=True)
         pdf.ln(hdr_h)
 
         # rows
-        pdf.set_font("Arial", "", 10)
+        pdf.set_font(font_name, "", 7.5)
         for e in entries:
             pdf.set_x(x)
-            pdf.cell(w_no, row_h, str(e.entry_no), border=1)
-            # party (truncate if too long)
-            party_text = txt_party(e) or ""
-            if len(party_text) > 30:
-                party_text = party_text[:27] + "..."
-            pdf.cell(w_party, row_h, party_text, border=1)
-            # broker
-            broker_text = txt_broker(e) or ""
-            if len(broker_text) > 25:
-                broker_text = broker_text[:22] + "..."
-            pdf.cell(w_broker, row_h, broker_text, border=1)
-            # firm
-            firm_text = txt_firm(e) or ""
-            if len(firm_text) > 25:
-                firm_text = firm_text[:22] + "..."
-            pdf.cell(w_firm, row_h, firm_text, border=1)
-            # amount (right aligned)
+            pdf.cell(w_no, row_h, str(e.entry_no), border=1, align="C")
+            e_date = e.daily_page.date.strftime('%d/%m/%y') if getattr(e, 'daily_page', None) else ''
+            pdf.cell(w_date, row_h, e_date, border=1, align="C")
+            pdf.cell(w_party, row_h, fit_str(txt_party(e), 17), border=1)
+            pdf.cell(w_broker, row_h, fit_str(txt_broker(e), 15), border=1)
+            pdf.cell(w_firm, row_h, fit_str(txt_firm(e), 13), border=1)
+            pdf.cell(w_through, row_h, fit_str(txt_through(e), 9), border=1)
             pdf.cell(w_amount, row_h, f"{float(e.amount or 0):.2f}", border=1, align="R")
-            # remark - truncate
-            remark_text = (e.remark or "")
-            if len(remark_text) > 30:
-                remark_text = remark_text[:27] + "..."
-            pdf.cell(w_remark, row_h, remark_text, border=1)
             pdf.ln(row_h)
 
         # Totals row
         pdf.set_x(x)
-        span_width = w_no + w_party + w_broker + w_firm
-        pdf.set_font("Arial", "B", 10)
-        pdf.cell(span_width, hdr_h, "Total", border='T')
+        span_width = w_no + w_date + w_party + w_broker + w_firm + w_through
+        pdf.set_font(font_name, "B", 8)
+        pdf.cell(span_width, hdr_h, "Total", border=1, align="R")
         panel_total = sum(float(ent.amount or 0) for ent in entries)
-        pdf.cell(w_amount, hdr_h, f"{panel_total:.2f}", border='T', align="R")
-        pdf.cell(w_remark, hdr_h, "", border='T')
-        pdf.ln(hdr_h + 4)
+        pdf.cell(w_amount, hdr_h, f"{panel_total:.2f}", border=1, align="R")
+        pdf.ln(hdr_h)
 
-    # Draw both panels side-by-side starting from current y
+        return pdf.get_y()
+
     start_y = pdf.get_y()
-    draw_panel(left_x, start_y, "Jama", jama_entries)
-    draw_panel(right_x, start_y, "Naame", naame_entries)
+    jama_end_y = draw_panel(left_x, start_y, "Jama", jama_entries)
+    naame_end_y = draw_panel(right_x, start_y, "Naame", naame_entries)
 
-    # Summary line (below panels)
-    pdf.set_font("Arial", "B", 12)
-    pdf.set_xy(left_x, pdf.get_y())
-    pdf.cell(120, 8, f"Jama Total: {total_jama:.2f}", ln=0)
-    pdf.set_xy(right_x, pdf.get_y())
-    pdf.cell(120, 8, f"Naame Total: {total_naame:.2f}", ln=0)
-    pdf.ln(10)
+    # Position summary block cleanly below whichever table is taller
+    bottom_y = max(jama_end_y, naame_end_y) + 6
+    pdf.set_xy(left_x, bottom_y)
 
-    # Difference on the right aligned
-    pdf.set_font("Arial", "B", 12)
-    page_right = pdf.w - 12
-    diff_text = f"Difference (Jama - Naame): {diff:.2f}"
-    text_width = pdf.get_string_width(diff_text) + 2
-    pdf.set_xy(page_right - text_width, pdf.get_y())
-    pdf.cell(text_width, 8, diff_text, ln=1, align='R')
+    # Summary box
+    pdf.set_fill_color(248, 249, 250)
+    pdf.rect(left_x, bottom_y, 275, 12, style='DF')
+    pdf.set_xy(left_x + 3, bottom_y + 2)
+
+    pdf.set_font(font_name, "B", 10)
+    pdf.cell(70, 7, f"Jama Total: Rs. {total_jama:.2f}", 0, 0, "L")
+    pdf.cell(70, 7, f"Naame Total: Rs. {total_naame:.2f}", 0, 0, "L")
+
+    diff_str = f"Difference (Jama - Naame): Rs. {diff:.2f}"
+    pdf.cell(125, 7, diff_str, 0, 1, "R")
 
     # Output and return
     try:
-        # fpdf2 output() returns bytearray by default (no dest='S' needed)
         pdf_bytes = pdf.output()
         response = HttpResponse(bytes(pdf_bytes), content_type='application/pdf')
-        response['Content-Disposition'] = f'attachment; filename="DailyReport_{date}.pdf"'
+        safe_tag = date or (entity_id if entity_id else mode)
+        response['Content-Disposition'] = f'inline; filename="DailyReport_{safe_tag}.pdf"'
         return response
     except Exception as e:
         print(f"DEBUG: Error generating PDF: {e}")
@@ -3642,6 +5229,1441 @@ class AllPartyBalanceView(TemplateView):
             rows.sort(key=lambda x: x[sort_by], reverse=reverse)
         return {"rows": rows, "totals": totals, "start": start, "end": end}
 
+
+# ==============================================================================
+# AWAK BOOK REGISTER & AUDIT VIEWS
+# ==============================================================================
+
+@login_required
+def awak_book_list_create(request):
+    """
+    Master Awak Book Register: List existing books and create a new book.
+    """
+    org = request.current_org
+    if request.method == "POST":
+        form = AwakBookForm(request.POST, current_org=org)
+        if form.is_valid():
+            book = form.save(commit=False)
+            book.org = org
+            book.save()
+            messages.success(request, f"Awak Book '{book.book_no}' for firm '{book.firm}' registered successfully.")
+            return redirect('awak_books')
+        else:
+            messages.error(request, "Please correct the errors below.")
+    else:
+        form = AwakBookForm(current_org=org)
+
+    books = AwakBook.objects.filter(org=org).select_related('firm').order_by('firm__firmname', 'awak_from')
+    return render(request, 'brokerapp/awak_book.html', {
+        'form': form,
+        'books': books,
+    })
+
+
+@login_required
+@require_POST
+def awak_book_delete(request, pk):
+    """
+    Delete a registered Awak Book.
+    """
+    org = request.current_org
+    book = get_object_or_404(AwakBook, pk=pk, org=org)
+    book_desc = f"{book.book_no} ({book.firm})"
+    book.delete()
+    messages.success(request, f"Awak Book '{book_desc}' deleted successfully.")
+    return redirect('awak_books')
+
+
+@login_required
+def awak_audit_view(request):
+    """
+    Missing/Unused Awak numbers audit view per registered book.
+    Cross-references SaleMaster.awakno and PurchaseMaster.awakno against [awak_from, awak_to].
+    """
+    org = request.current_org
+    firm_pk = request.GET.get('firm')
+    selected_firm = None
+
+    firms_qs = Firm.objects.all().order_by('firmname')
+    books_qs = AwakBook.objects.filter(org=org).select_related('firm').order_by('firm__firmname', 'awak_from')
+
+    if firm_pk:
+        books_qs = books_qs.filter(firm_id=firm_pk)
+        try:
+            selected_firm = Firm.objects.get(pk=firm_pk)
+        except Firm.DoesNotExist:
+            pass
+
+    audit_data = []
+
+    for book in books_qs:
+        expected_range = set(range(book.awak_from, book.awak_to + 1))
+        total_capacity = len(expected_range)
+
+        # Used numbers in Sale
+        sale_entries = SaleMaster.objects.filter(org=org, firm=book.firm).exclude(awakno__isnull=True).exclude(awakno='')
+        # Used numbers in Purchase
+        purch_entries = PurchaseMaster.objects.filter(org=org, firm=book.firm).exclude(awakno__isnull=True).exclude(awakno='')
+
+        used_map = {} # num -> list of descriptions
+
+        for s in sale_entries:
+            val_str = str(s.awakno).strip()
+            if val_str.isdigit():
+                num = int(val_str)
+                if num in expected_range:
+                    used_map.setdefault(num, []).append({
+                        'type': 'Sale',
+                        'invno': s.invno,
+                        'date': s.invdate,
+                        'party': s.party.partyname if s.party else '-',
+                        'serial_no': s.serial_no,
+                    })
+
+        for p in purch_entries:
+            val_str = str(p.awakno).strip()
+            if val_str.isdigit():
+                num = int(val_str)
+                if num in expected_range:
+                    used_map.setdefault(num, []).append({
+                        'type': 'Purchase',
+                        'invno': p.invno,
+                        'date': p.invdate,
+                        'party': p.party.partyname if p.party else '-',
+                        'serial_no': p.serial_no,
+                    })
+
+        # Used numbers in Multi-Delivery items
+        md_items = MultiDeliveryItem.objects.filter(sauda__org=org, sauda__firm=book.firm).exclude(awakno__isnull=True).exclude(awakno='').select_related('sauda', 'sauda__party')
+        for md in md_items:
+            val_str = str(md.awakno).strip()
+            if val_str.isdigit():
+                num = int(val_str)
+                if num in expected_range:
+                    used_map.setdefault(num, []).append({
+                        'type': f'Multi-Delivery {md.sauda.get_sauda_type_display()}',
+                        'invno': md.sauda.sauda_no,
+                        'date': md.delivery_date,
+                        'party': md.sauda.party.partyname if md.sauda and md.sauda.party else '-',
+                        'serial_no': md.sauda.sauda_no if md.sauda else '-',
+                    })
+
+        used_nums = set(used_map.keys())
+        missing_nums = sorted(list(expected_range - used_nums))
+
+        # Format missing numbers into compact ranges (e.g., "1-10, 14, 20-25")
+        def format_ranges(nums):
+            if not nums:
+                return "None (All used)"
+            ranges = []
+            start = nums[0]
+            end = nums[0]
+            for n in nums[1:]:
+                if n == end + 1:
+                    end = n
+                else:
+                    ranges.append(f"{start}-{end}" if start != end else f"{start}")
+                    start = end = n
+            ranges.append(f"{start}-{end}" if start != end else f"{start}")
+            return ", ".join(ranges)
+
+        audit_data.append({
+            'book': book,
+            'total_capacity': total_capacity,
+            'used_count': len(used_nums),
+            'missing_count': len(missing_nums),
+            'missing_nums': missing_nums,
+            'missing_ranges_display': format_ranges(missing_nums),
+            'used_map': used_map,
+        })
+
+    return render(request, 'brokerapp/awak_audit.html', {
+        'firms': firms_qs,
+        'selected_firm': selected_firm,
+        'audit_data': audit_data,
+    })
+
+
+# ==============================================================================
+# BROKER SAUDA SUMMARY STATEMENT VIEW
+# ==============================================================================
+
+@login_required
+def broker_sauda_summary(request):
+    """
+    Dedicated Broker Sauda Summary Statement view & table.
+    Columns: Date of sauda | Final weight | Dalali calculated | Party with which sauda is done
+    Supports full multi-dimensional filtering: Sauda Type (Sale / Purchase / Multi-Delivery),
+    Party, Firm, Date range (From Date, To Date), and quick search.
+    """
+    org = request.current_org
+    brokers = Broker.objects.filter(org=org).order_by('brokername')
+    parties = HeadParty.objects.filter(org=org).order_by('partyname')
+    firms = Firm.objects.all().order_by('firmname')
+
+    broker_id = request.GET.get('broker') or request.POST.get('broker')
+    sauda_type_filter = (request.GET.get('sauda_type') or request.POST.get('sauda_type') or '').strip().upper()
+    party_filter = (request.GET.get('party') or request.POST.get('party') or '').strip()
+    firm_filter = (request.GET.get('firm') or request.POST.get('firm') or '').strip()
+    start_date_str = (request.GET.get('start_date') or request.POST.get('start_date') or '').strip()
+    end_date_str = (request.GET.get('end_date') or request.POST.get('end_date') or '').strip()
+
+    start_date = None
+    end_date = None
+    if start_date_str:
+        try:
+            start_date = datetime.strptime(start_date_str, '%Y-%m-%d').date()
+        except ValueError:
+            pass
+    if end_date_str:
+        try:
+            end_date = datetime.strptime(end_date_str, '%Y-%m-%d').date()
+        except ValueError:
+            pass
+
+    selected_broker = None
+    records = []
+
+    total_weight = Decimal('0.00')
+    total_dalali = Decimal('0.00')
+
+    if broker_id:
+        selected_broker = get_object_or_404(Broker, pk=broker_id, org=org)
+
+        # 1. Sales for this broker (Include if sauda_type is ALL or SALE)
+        if sauda_type_filter in ('', 'ALL', 'SALE'):
+            sales = SaleMaster.objects.filter(org=org, broker=selected_broker)
+            if start_date:
+                sales = sales.filter(invdate__gte=start_date)
+            if end_date:
+                sales = sales.filter(invdate__lte=end_date)
+            if party_filter and party_filter != 'all':
+                sales = sales.filter(party_id=party_filter)
+            if firm_filter and firm_filter != 'all':
+                sales = sales.filter(firm_id=firm_filter)
+
+            sales = sales.prefetch_related('details').select_related('party', 'firm').order_by('invdate')
+            for s in sales:
+                weight = sum((d.qty for d in s.details.all()), Decimal('0.00'))
+                records.append({
+                    'date': s.invdate,
+                    'sauda_type': 'Sale',
+                    'invno': s.invno,
+                    'serial_no': s.serial_no,
+                    'party': s.party.partyname if s.party else '-',
+                    'firm': s.firm.firmname if s.firm else '-',
+                    'final_weight': weight,
+                    'dalali': s.dramt or Decimal('0.00'),
+                    'dr_rate': s.dr or Decimal('0.00'),
+                })
+
+        # 2. Purchases for this broker (Include if sauda_type is ALL or PURCHASE)
+        if sauda_type_filter in ('', 'ALL', 'PURCHASE'):
+            purchases = PurchaseMaster.objects.filter(org=org, broker=selected_broker)
+            if start_date:
+                purchases = purchases.filter(invdate__gte=start_date)
+            if end_date:
+                purchases = purchases.filter(invdate__lte=end_date)
+            if party_filter and party_filter != 'all':
+                purchases = purchases.filter(party_id=party_filter)
+            if firm_filter and firm_filter != 'all':
+                purchases = purchases.filter(firm_id=firm_filter)
+
+            purchases = purchases.prefetch_related('details').select_related('party', 'firm').order_by('invdate')
+            for p in purchases:
+                weight = sum((d.qty for d in p.details.all()), Decimal('0.00'))
+                records.append({
+                    'date': p.invdate,
+                    'sauda_type': 'Purchase',
+                    'invno': p.invno,
+                    'serial_no': p.serial_no,
+                    'party': p.party.partyname if p.party else '-',
+                    'firm': p.firm.firmname if p.firm else '-',
+                    'final_weight': weight,
+                    'dalali': p.dramt or Decimal('0.00'),
+                    'dr_rate': p.dr or Decimal('0.00'),
+                })
+
+        # 3. Multi-Delivery Saudas for this broker
+        if sauda_type_filter in ('', 'ALL', 'MULTI', 'SALE', 'PURCHASE'):
+            md_saudas = MultiDeliverySauda.objects.filter(org=org, broker=selected_broker)
+            if sauda_type_filter in ('SALE', 'PURCHASE'):
+                md_saudas = md_saudas.filter(sauda_type=sauda_type_filter)
+            if start_date:
+                md_saudas = md_saudas.filter(sauda_date__gte=start_date)
+            if end_date:
+                md_saudas = md_saudas.filter(sauda_date__lte=end_date)
+            if party_filter and party_filter != 'all':
+                md_saudas = md_saudas.filter(party_id=party_filter)
+            if firm_filter and firm_filter != 'all':
+                md_saudas = md_saudas.filter(firm_id=firm_filter)
+
+            md_saudas = md_saudas.select_related('party', 'firm', 'item').order_by('sauda_date')
+            for md in md_saudas:
+                records.append({
+                    'date': md.sauda_date,
+                    'sauda_type': f"Multi-Delivery {md.get_sauda_type_display()}",
+                    'invno': md.sauda_no,
+                    'serial_no': md.sauda_no,
+                    'is_multi_delivery': True,
+                    'md_id': md.id,
+                    'party': md.party.partyname if md.party else '-',
+                    'firm': md.firm.firmname if md.firm else '-',
+                    'final_weight': md.total_weight or Decimal('0.00'),
+                    'dalali': md.dramt or Decimal('0.00'),
+                    'dr_rate': md.dr or Decimal('0.00'),
+                })
+
+        # Sort records by date
+        records.sort(key=lambda r: r['date'] or date.min)
+
+        for r in records:
+            total_weight += r['final_weight']
+            total_dalali += r['dalali']
+
+    # Handle Print / PDF export
+    action = request.POST.get('action') or request.GET.get('action') or request.GET.get('export')
+    if action == 'pdf' and selected_broker:
+        try:
+            pdf = get_unicode_pdf(orientation="P", unit="mm", format="A4")
+            font_name = getattr(pdf, "default_font_name", "Helvetica")
+            pdf.set_margins(15, 15, 15)
+            pdf.add_page()
+
+            org_name = getattr(org, "name", str(org)) if org else ""
+            if org_name:
+                pdf.set_font(font_name, "B", 14)
+                pdf.cell(0, 7, str(org_name), ln=True, align="C")
+
+            pdf.set_font(font_name, "B", 12)
+            pdf.cell(0, 7, f"Broker Sauda Summary - {selected_broker.brokername}", ln=True, align="C")
+            pdf.set_font(font_name, "", 9)
+            pdf.cell(0, 5, f"Date: {date.today().strftime('%d-%m-%Y')}", ln=True, align="C")
+            pdf.ln(4)
+
+            # Table header
+            headers = ["Date of Sauda", "Type", "Party (Counterparty)", "Firm", "Final Weight (Qtl)", "Dalali (Rs)"]
+            widths = [26, 22, 52, 35, 25, 20]
+            pdf.set_fill_color(230, 240, 255)
+            pdf.set_font(font_name, "B", 9)
+            for i, h in enumerate(headers):
+                pdf.cell(widths[i], 8, h, border=1, align="C", fill=True)
+            pdf.ln(8)
+
+            pdf.set_font(font_name, "", 9)
+            for r in records:
+                pdf.cell(widths[0], 7, r['date'].strftime('%d-%m-%Y') if r['date'] else "-", border=1, align="C")
+                pdf.cell(widths[1], 7, r['sauda_type'], border=1, align="C")
+                pdf.cell(widths[2], 7, str(r['party'])[:28], border=1, align="L")
+                pdf.cell(widths[3], 7, str(r['firm'])[:20], border=1, align="L")
+                pdf.cell(widths[4], 7, f"{r['final_weight']:.2f}", border=1, align="R")
+                pdf.cell(widths[5], 7, f"{r['dalali']:.2f}", border=1, align="R")
+                pdf.ln(7)
+
+            # Totals
+            pdf.set_font(font_name, "B", 9)
+            pdf.cell(widths[0] + widths[1] + widths[2] + widths[3], 8, "Total", border=1, align="R")
+            pdf.cell(widths[4], 8, f"{total_weight:.2f}", border=1, align="R")
+            pdf.cell(widths[5], 8, f"{total_dalali:.2f}", border=1, align="R")
+            pdf.ln(8)
+
+            buf = io.BytesIO()
+            pdf.output(buf)
+            buf.seek(0)
+            resp = HttpResponse(buf.read(), content_type="application/pdf")
+            from django.utils.text import slugify
+            safe_name = slugify(selected_broker.brokername) or "broker"
+            resp["Content-Disposition"] = f'inline; filename="sauda_summary_{safe_name}.pdf"'
+            return resp
+        except Exception as e:
+            messages.error(request, f"Error generating PDF: {e}")
+
+    return render(request, 'brokerapp/account/broker_sauda_summary.html', {
+        'brokers': brokers,
+        'parties': parties,
+        'firms': firms,
+        'selected_broker': selected_broker,
+        'records': records,
+        'total_weight': total_weight,
+        'total_dalali': total_dalali,
+        'sauda_type_filter': sauda_type_filter,
+        'party_filter': party_filter,
+        'firm_filter': firm_filter,
+        'start_date': start_date_str,
+        'end_date': end_date_str,
+    })
+
+
+# ==============================================================================
+# MULTI-DELIVERY SAUDA MODULE VIEWS
+    sauda_label = f"MULTI-DELIVERY {sauda.get_sauda_type_display().upper()} SAUDA CONTRACT"
+    pdf.cell(0, 7, sauda_label, ln=True, align="C")
+    pdf.set_font(font_name, "", 9)
+    pdf.cell(0, 5, f"Date: {sauda.sauda_date.strftime('%d-%m-%Y')}  |  Sauda No: {sauda.sauda_no}", ln=True, align="C")
+    pdf.ln(3)
+
+    # Metadata Grid
+    pdf.set_fill_color(245, 245, 245)
+    pdf.set_font(font_name, "B", 9)
+    pdf.cell(90, 6, f"Party: {sauda.party.partyname if sauda.party else '-'}", border=1, fill=True)
+    pdf.cell(90, 6, f"Broker: {sauda.broker.brokername if sauda.broker else '-'}", border=1, ln=True, fill=True)
+
+    pdf.cell(90, 6, f"Firm: {sauda.firm.firmname if sauda.firm else '-'}", border=1)
+    pdf.cell(90, 6, f"Commodity / Item: {sauda.item.item_name if sauda.item else '-'}", border=1, ln=True)
+
+    pdf.cell(90, 6, f"Contract Rate: Rs. {sauda.rate:.2f} per Qtl", border=1, fill=True)
+    pdf.cell(90, 6, f"Contract Type: {sauda.get_sauda_type_display()}", border=1, ln=True, fill=True)
+    pdf.ln(4)
+
+    # Deliveries Table
+    headers = ["#", "Delivery Date", "Awak No", "Vehicle No", "Bora", "Weight (Qtl)", "Lot No"]
+    widths = [10, 28, 25, 32, 22, 28, 35]
+
+    pdf.set_fill_color(230, 240, 255)
+    pdf.set_font(font_name, "B", 9)
+    for i, h in enumerate(headers):
+        pdf.cell(widths[i], 7, h, border=1, align="C", fill=True)
+    pdf.ln(7)
+
+    pdf.set_font(font_name, "", 8)
+    for idx, d in enumerate(sauda.deliveries.all(), start=1):
+        pdf.cell(widths[0], 6, str(idx), border=1, align="C")
+        pdf.cell(widths[1], 6, d.delivery_date.strftime('%d-%m-%Y') if d.delivery_date else "-", border=1, align="C")
+        pdf.cell(widths[2], 6, str(d.awakno or "-"), border=1, align="C")
+        pdf.cell(widths[3], 6, str(d.vehicleno or "-"), border=1, align="L")
+        pdf.cell(widths[4], 6, f"{d.bora:.0f}", border=1, align="R")
+        pdf.cell(widths[5], 6, f"{d.weight:.2f}", border=1, align="R")
+        pdf.cell(widths[6], 6, str(d.lotno or "-"), border=1, align="L")
+        pdf.ln(6)
+
+    # Totals Row
+    pdf.set_font(font_name, "B", 9)
+    pdf.cell(widths[0] + widths[1] + widths[2] + widths[3], 7, "Total Deliveries", border=1, align="R")
+    pdf.cell(widths[4], 7, f"{sauda.total_bora:.0f}", border=1, align="R")
+    pdf.cell(widths[5], 7, f"{sauda.total_weight:.2f}", border=1, align="R")
+    pdf.cell(widths[6], 7, "", border=1)
+    pdf.ln(8)
+
+    # Deductions Summary Box
+    ded_box_x = pdf.w - 15 - 90
+    ded_lines = [
+        ("Gross Commodity Amount", f"{sauda.gross_amount:.2f}"),
+    ]
+    if sauda.batavamt:
+        ded_lines.append((f"Batav ({sauda.batavpercent:.2f}%) (-)", f"{sauda.batavamt:.2f}"))
+    if sauda.dramt:
+        sign = "(-)" if sauda.sauda_type == "SALE" else "(+)"
+        ded_lines.append((f"Dalali ({sauda.dr:.2f}/Q) {sign}", f"{sauda.dramt:.2f}"))
+    if sauda.qi:
+        ded_lines.append(("Per Lot Expenses (-)", f"{sauda.qi:.2f}"))
+    if sauda.other:
+        ded_lines.append((f"Other ({sauda.other_sign})", f"{sauda.other:.2f}"))
+    if sauda.advance:
+        ded_lines.append((f"Advance ({sauda.advance_sign})", f"{sauda.advance:.2f}"))
+    ded_lines.append(("Net Sauda Payable / Receivable", f"{sauda.netamt:.2f}"))
+
+    for lbl, v in ded_lines:
+        pdf.set_x(ded_box_x)
+        is_net = (lbl == "Net Sauda Payable / Receivable")
+        pdf.set_font(font_name, "B" if is_net else "", 9)
+        pdf.cell(55, 6, lbl, border=0, align="R")
+        pdf.cell(35, 6, v, border=0, align="R")
+        pdf.ln(6)
+
+    if sauda.remark:
+        pdf.ln(3)
+        pdf.set_font(font_name, "I", 8)
+        pdf.cell(0, 5, f"Remark: {sauda.remark}", ln=True)
+
+    buf = io.BytesIO()
+    pdf.output(buf)
+    buf.seek(0)
+    resp = HttpResponse(buf.read(), content_type="application/pdf")
+    from django.utils.text import slugify
+    safe_name = slugify(sauda.sauda_no) or "sauda"
+    resp["Content-Disposition"] = f'inline; filename="multi_delivery_{safe_name}.pdf"'
+    return resp
+
+
+
+# ==============================================================================
+# AWAK BOOK REGISTER & AUDIT VIEWS
+# ==============================================================================
+
+@login_required
+def awak_book_list_create(request):
+    """
+    Master Awak Book Register: List existing books and create a new book.
+    """
+    org = request.current_org
+    if request.method == "POST":
+        form = AwakBookForm(request.POST, current_org=org)
+        if form.is_valid():
+            book = form.save(commit=False)
+            book.org = org
+            book.save()
+            messages.success(request, f"Awak Book '{book.book_no}' for firm '{book.firm}' registered successfully.")
+            return redirect('awak_books')
+        else:
+            messages.error(request, "Please correct the errors below.")
+    else:
+        form = AwakBookForm(current_org=org)
+
+    books = AwakBook.objects.filter(org=org).select_related('firm').order_by('firm__firmname', 'awak_from')
+    return render(request, 'brokerapp/awak_book.html', {
+        'form': form,
+        'books': books,
+    })
+
+
+@login_required
+@require_POST
+def awak_book_delete(request, pk):
+    """
+    Delete a registered Awak Book.
+    """
+    org = request.current_org
+    book = get_object_or_404(AwakBook, pk=pk, org=org)
+    book_desc = f"{book.book_no} ({book.firm})"
+    book.delete()
+    messages.success(request, f"Awak Book '{book_desc}' deleted successfully.")
+    return redirect('awak_books')
+
+
+@login_required
+def awak_audit_view(request):
+    """
+    Missing/Unused Awak numbers audit view per registered book.
+    Cross-references SaleMaster.awakno and PurchaseMaster.awakno against [awak_from, awak_to].
+    """
+    org = request.current_org
+    firm_pk = request.GET.get('firm')
+    selected_firm = None
+
+    firms_qs = Firm.objects.all().order_by('firmname')
+    books_qs = AwakBook.objects.filter(org=org).select_related('firm').order_by('firm__firmname', 'awak_from')
+
+    if firm_pk:
+        books_qs = books_qs.filter(firm_id=firm_pk)
+        try:
+            selected_firm = Firm.objects.get(pk=firm_pk)
+        except Firm.DoesNotExist:
+            pass
+
+    audit_data = []
+
+    for book in books_qs:
+        expected_range = set(range(book.awak_from, book.awak_to + 1))
+        total_capacity = len(expected_range)
+
+        # Used numbers in Sale
+        sale_entries = SaleMaster.objects.filter(org=org, firm=book.firm).exclude(awakno__isnull=True).exclude(awakno='')
+        # Used numbers in Purchase
+        purch_entries = PurchaseMaster.objects.filter(org=org, firm=book.firm).exclude(awakno__isnull=True).exclude(awakno='')
+
+        used_map = {} # num -> list of descriptions
+
+        for s in sale_entries:
+            val_str = str(s.awakno).strip()
+            if val_str.isdigit():
+                num = int(val_str)
+                if num in expected_range:
+                    used_map.setdefault(num, []).append({
+                        'type': 'Sale',
+                        'invno': s.invno,
+                        'date': s.invdate,
+                        'party': s.party.partyname if s.party else '-',
+                        'serial_no': s.serial_no,
+                    })
+
+        for p in purch_entries:
+            val_str = str(p.awakno).strip()
+            if val_str.isdigit():
+                num = int(val_str)
+                if num in expected_range:
+                    used_map.setdefault(num, []).append({
+                        'type': 'Purchase',
+                        'invno': p.invno,
+                        'date': p.invdate,
+                        'party': p.party.partyname if p.party else '-',
+                        'serial_no': p.serial_no,
+                    })
+
+        # Used numbers in Multi-Delivery items
+        md_items = MultiDeliveryItem.objects.filter(sauda__org=org, sauda__firm=book.firm).exclude(awakno__isnull=True).exclude(awakno='').select_related('sauda', 'sauda__party')
+        for md in md_items:
+            val_str = str(md.awakno).strip()
+            if val_str.isdigit():
+                num = int(val_str)
+                if num in expected_range:
+                    used_map.setdefault(num, []).append({
+                        'type': f'Multi-Delivery {md.sauda.get_sauda_type_display()}',
+                        'invno': md.sauda.sauda_no,
+                        'date': md.delivery_date,
+                        'party': md.sauda.party.partyname if md.sauda and md.sauda.party else '-',
+                        'serial_no': md.sauda.sauda_no if md.sauda else '-',
+                    })
+
+        used_nums = set(used_map.keys())
+        missing_nums = sorted(list(expected_range - used_nums))
+
+        # Format missing numbers into compact ranges (e.g., "1-10, 14, 20-25")
+        def format_ranges(nums):
+            if not nums:
+                return "None (All used)"
+            ranges = []
+            start = nums[0]
+            end = nums[0]
+            for n in nums[1:]:
+                if n == end + 1:
+                    end = n
+                else:
+                    ranges.append(f"{start}-{end}" if start != end else f"{start}")
+                    start = end = n
+            ranges.append(f"{start}-{end}" if start != end else f"{start}")
+            return ", ".join(ranges)
+
+        audit_data.append({
+            'book': book,
+            'total_capacity': total_capacity,
+            'used_count': len(used_nums),
+            'missing_count': len(missing_nums),
+            'missing_nums': missing_nums,
+            'missing_ranges_display': format_ranges(missing_nums),
+            'used_map': used_map,
+        })
+
+    return render(request, 'brokerapp/awak_audit.html', {
+        'firms': firms_qs,
+        'selected_firm': selected_firm,
+        'audit_data': audit_data,
+    })
+
+
+# ==============================================================================
+# BROKER SAUDA SUMMARY STATEMENT VIEW
+# ==============================================================================
+
+@login_required
+def broker_sauda_summary(request):
+    """
+    Dedicated Broker Sauda Summary Statement view & table.
+    Columns: Date of sauda | Final weight | Dalali calculated | Party with which sauda is done
+    Supports full multi-dimensional filtering: Sauda Type (Sale / Purchase / Multi-Delivery),
+    Party, Firm, Date range (From Date, To Date), and quick search.
+    """
+    org = request.current_org
+    brokers = Broker.objects.filter(org=org).order_by('brokername')
+    parties = HeadParty.objects.filter(org=org).order_by('partyname')
+    firms = Firm.objects.all().order_by('firmname')
+
+    broker_id = request.GET.get('broker') or request.POST.get('broker')
+    sauda_type_filter = (request.GET.get('sauda_type') or request.POST.get('sauda_type') or '').strip().upper()
+    party_filter = (request.GET.get('party') or request.POST.get('party') or '').strip()
+    firm_filter = (request.GET.get('firm') or request.POST.get('firm') or '').strip()
+    start_date_str = (request.GET.get('start_date') or request.POST.get('start_date') or '').strip()
+    end_date_str = (request.GET.get('end_date') or request.POST.get('end_date') or '').strip()
+
+    start_date = None
+    end_date = None
+    if start_date_str:
+        try:
+            start_date = datetime.strptime(start_date_str, '%Y-%m-%d').date()
+        except ValueError:
+            pass
+    if end_date_str:
+        try:
+            end_date = datetime.strptime(end_date_str, '%Y-%m-%d').date()
+        except ValueError:
+            pass
+
+    selected_broker = None
+    records = []
+
+    total_weight = Decimal('0.00')
+    total_dalali = Decimal('0.00')
+
+    if broker_id:
+        selected_broker = get_object_or_404(Broker, pk=broker_id, org=org)
+
+        # 1. Sales for this broker (Include if sauda_type is ALL or SALE)
+        if sauda_type_filter in ('', 'ALL', 'SALE'):
+            sales = SaleMaster.objects.filter(org=org, broker=selected_broker)
+            if start_date:
+                sales = sales.filter(invdate__gte=start_date)
+            if end_date:
+                sales = sales.filter(invdate__lte=end_date)
+            if party_filter and party_filter != 'all':
+                sales = sales.filter(party_id=party_filter)
+            if firm_filter and firm_filter != 'all':
+                sales = sales.filter(firm_id=firm_filter)
+
+            sales = sales.prefetch_related('details').select_related('party', 'firm').order_by('invdate')
+            for s in sales:
+                weight = sum((d.qty for d in s.details.all()), Decimal('0.00'))
+                records.append({
+                    'date': s.invdate,
+                    'sauda_type': 'Sale',
+                    'invno': s.invno,
+                    'serial_no': s.serial_no,
+                    'party': s.party.partyname if s.party else '-',
+                    'firm': s.firm.firmname if s.firm else '-',
+                    'final_weight': weight,
+                    'dalali': s.dramt or Decimal('0.00'),
+                    'dr_rate': s.dr or Decimal('0.00'),
+                })
+
+        # 2. Purchases for this broker (Include if sauda_type is ALL or PURCHASE)
+        if sauda_type_filter in ('', 'ALL', 'PURCHASE'):
+            purchases = PurchaseMaster.objects.filter(org=org, broker=selected_broker)
+            if start_date:
+                purchases = purchases.filter(invdate__gte=start_date)
+            if end_date:
+                purchases = purchases.filter(invdate__lte=end_date)
+            if party_filter and party_filter != 'all':
+                purchases = purchases.filter(party_id=party_filter)
+            if firm_filter and firm_filter != 'all':
+                purchases = purchases.filter(firm_id=firm_filter)
+
+            purchases = purchases.prefetch_related('details').select_related('party', 'firm').order_by('invdate')
+            for p in purchases:
+                weight = sum((d.qty for d in p.details.all()), Decimal('0.00'))
+                records.append({
+                    'date': p.invdate,
+                    'sauda_type': 'Purchase',
+                    'invno': p.invno,
+                    'serial_no': p.serial_no,
+                    'party': p.party.partyname if p.party else '-',
+                    'firm': p.firm.firmname if p.firm else '-',
+                    'final_weight': weight,
+                    'dalali': p.dramt or Decimal('0.00'),
+                    'dr_rate': p.dr or Decimal('0.00'),
+                })
+
+        # 3. Multi-Delivery Saudas for this broker
+        if sauda_type_filter in ('', 'ALL', 'MULTI', 'SALE', 'PURCHASE'):
+            md_saudas = MultiDeliverySauda.objects.filter(org=org, broker=selected_broker)
+            if sauda_type_filter in ('SALE', 'PURCHASE'):
+                md_saudas = md_saudas.filter(sauda_type=sauda_type_filter)
+            if start_date:
+                md_saudas = md_saudas.filter(sauda_date__gte=start_date)
+            if end_date:
+                md_saudas = md_saudas.filter(sauda_date__lte=end_date)
+            if party_filter and party_filter != 'all':
+                md_saudas = md_saudas.filter(party_id=party_filter)
+            if firm_filter and firm_filter != 'all':
+                md_saudas = md_saudas.filter(firm_id=firm_filter)
+
+            md_saudas = md_saudas.select_related('party', 'firm', 'item').order_by('sauda_date')
+            for md in md_saudas:
+                records.append({
+                    'date': md.sauda_date,
+                    'sauda_type': f"Multi-Delivery {md.get_sauda_type_display()}",
+                    'invno': md.sauda_no,
+                    'serial_no': md.sauda_no,
+                    'is_multi_delivery': True,
+                    'md_id': md.id,
+                    'party': md.party.partyname if md.party else '-',
+                    'firm': md.firm.firmname if md.firm else '-',
+                    'final_weight': md.total_weight or Decimal('0.00'),
+                    'dalali': md.dramt or Decimal('0.00'),
+                    'dr_rate': md.dr or Decimal('0.00'),
+                })
+
+        # Sort records by date
+        records.sort(key=lambda r: r['date'] or date.min)
+
+        for r in records:
+            total_weight += r['final_weight']
+            total_dalali += r['dalali']
+
+    # Handle Print / PDF export
+    action = request.POST.get('action') or request.GET.get('action') or request.GET.get('export')
+    if action == 'pdf' and selected_broker:
+        try:
+            pdf = get_unicode_pdf(orientation="P", unit="mm", format="A4")
+            font_name = getattr(pdf, "default_font_name", "Helvetica")
+            pdf.set_margins(15, 15, 15)
+            pdf.add_page()
+
+            org_name = getattr(org, "name", str(org)) if org else ""
+            if org_name:
+                pdf.set_font(font_name, "B", 14)
+                pdf.cell(0, 7, str(org_name), ln=True, align="C")
+
+            pdf.set_font(font_name, "B", 12)
+            pdf.cell(0, 7, f"Broker Sauda Summary - {selected_broker.brokername}", ln=True, align="C")
+            pdf.set_font(font_name, "", 9)
+            pdf.cell(0, 5, f"Date: {date.today().strftime('%d-%m-%Y')}", ln=True, align="C")
+            pdf.ln(4)
+
+            # Table header
+            headers = ["Date of Sauda", "Type", "Party (Counterparty)", "Firm", "Final Weight (Qtl)", "Dalali (Rs)"]
+            widths = [26, 22, 52, 35, 25, 20]
+            pdf.set_fill_color(230, 240, 255)
+            pdf.set_font(font_name, "B", 9)
+            for i, h in enumerate(headers):
+                pdf.cell(widths[i], 8, h, border=1, align="C", fill=True)
+            pdf.ln(8)
+
+            pdf.set_font(font_name, "", 9)
+            for r in records:
+                pdf.cell(widths[0], 7, r['date'].strftime('%d-%m-%Y') if r['date'] else "-", border=1, align="C")
+                pdf.cell(widths[1], 7, r['sauda_type'], border=1, align="C")
+                pdf.cell(widths[2], 7, str(r['party'])[:28], border=1, align="L")
+                pdf.cell(widths[3], 7, str(r['firm'])[:20], border=1, align="L")
+                pdf.cell(widths[4], 7, f"{r['final_weight']:.2f}", border=1, align="R")
+                pdf.cell(widths[5], 7, f"{r['dalali']:.2f}", border=1, align="R")
+                pdf.ln(7)
+
+            # Totals
+            pdf.set_font(font_name, "B", 9)
+            pdf.cell(widths[0] + widths[1] + widths[2] + widths[3], 8, "Total", border=1, align="R")
+            pdf.cell(widths[4], 8, f"{total_weight:.2f}", border=1, align="R")
+            pdf.cell(widths[5], 8, f"{total_dalali:.2f}", border=1, align="R")
+            pdf.ln(8)
+
+            buf = io.BytesIO()
+            pdf.output(buf)
+            buf.seek(0)
+            resp = HttpResponse(buf.read(), content_type="application/pdf")
+            from django.utils.text import slugify
+            safe_name = slugify(selected_broker.brokername) or "broker"
+            resp["Content-Disposition"] = f'inline; filename="sauda_summary_{safe_name}.pdf"'
+            return resp
+        except Exception as e:
+            messages.error(request, f"Error generating PDF: {e}")
+
+    return render(request, 'brokerapp/account/broker_sauda_summary.html', {
+        'brokers': brokers,
+        'parties': parties,
+        'firms': firms,
+        'selected_broker': selected_broker,
+        'records': records,
+        'total_weight': total_weight,
+        'total_dalali': total_dalali,
+        'sauda_type_filter': sauda_type_filter,
+        'party_filter': party_filter,
+        'firm_filter': firm_filter,
+        'start_date': start_date_str,
+        'end_date': end_date_str,
+    })
+
+
+# ==============================================================================
+# MULTI-DELIVERY SAUDA MODULE VIEWS
+# ==============================================================================
+
+@login_required
+def multi_delivery_list(request):
+    """
+    List all Multi-Delivery Saudas with filtering and quick search.
+    """
+    org = request.current_org
+    saudas = MultiDeliverySauda.objects.filter(org=org).select_related('party', 'broker', 'firm', 'item').prefetch_related('deliveries').order_by('-sauda_date', '-id')
+
+    # Optional filters
+    q_party = request.GET.get('party')
+    q_broker = request.GET.get('broker')
+    q_type = request.GET.get('sauda_type')
+    start_date = request.GET.get('start_date')
+    end_date = request.GET.get('end_date')
+
+    if q_party and q_party != 'all':
+        saudas = saudas.filter(party_id=q_party)
+    if q_broker and q_broker != 'all':
+        saudas = saudas.filter(broker_id=q_broker)
+    if q_type and q_type in ('SALE', 'PURCHASE'):
+        saudas = saudas.filter(sauda_type=q_type)
+    if start_date:
+        saudas = saudas.filter(sauda_date__gte=start_date)
+    if end_date:
+        saudas = saudas.filter(sauda_date__lte=end_date)
+
+    parties = HeadParty.objects.filter(org=org).order_by('partyname')
+    brokers = Broker.objects.filter(org=org).order_by('brokername')
+
+    return render(request, 'brokerapp/multi_delivery_list.html', {
+        'saudas': saudas,
+        'parties': parties,
+        'brokers': brokers,
+        'selected_party': q_party,
+        'selected_broker': q_broker,
+        'selected_type': q_type,
+        'start_date': start_date,
+        'end_date': end_date,
+    })
+
+
+def generate_suggested_sauda_no(org, party=None, broker=None, sauda_date=None, exclude_sauda_id=None):
+    """
+    Generate intuitive, human-readable sauda_no: 01_Party_Broker_DDMM
+    Auto-increments 01_, 02_, etc. if multiple exist for this party/date.
+    """
+    import re
+    date_obj = sauda_date or date.today()
+    if isinstance(date_obj, str):
+        try:
+            date_obj = datetime.strptime(date_obj, "%Y-%m-%d").date()
+        except Exception:
+            date_obj = date.today()
+
+    date_str = date_obj.strftime("%d%m")
+
+    party_slug = "PARTY"
+    if party:
+        p_name = getattr(party, "partyname", str(party)).strip()
+        if p_name:
+            words = p_name.split()
+            first = re.sub(r'[^A-Za-z0-9]', '', words[0]) if words else ""
+            party_slug = first.upper()[:12] if first else "PARTY"
+
+    broker_slug = "DIRECT"
+    if broker:
+        b_name = getattr(broker, "brokername", str(broker)).strip()
+        if b_name:
+            words = b_name.split()
+            first = re.sub(r'[^A-Za-z0-9]', '', words[0]) if words else ""
+            broker_slug = first.upper()[:10] if first else "DIRECT"
+
+    base_suffix = f"{party_slug}_{broker_slug}_{date_str}"
+
+    # Find highest serial prefix for this suffix
+    existing_qs = MultiDeliverySauda.objects.filter(org=org, sauda_no__endswith=base_suffix)
+    if exclude_sauda_id:
+        existing_qs = existing_qs.exclude(pk=exclude_sauda_id)
+
+    max_serial = 0
+    for s in existing_qs:
+        s_no = s.sauda_no or ""
+        parts = s_no.split("_")
+        if len(parts) >= 2 and parts[0].isdigit():
+            val = int(parts[0])
+            if val > max_serial:
+                max_serial = val
+
+    next_serial = max_serial + 1
+    return f"{next_serial:02d}_{base_suffix}"
+
+
+@login_required
+def multi_delivery_suggest_no(request):
+    """
+    AJAX endpoint to return an intuitive suggested sauda_no when Party, Broker, or Date changes.
+    """
+    org = request.current_org
+    party_id = request.GET.get("party")
+    broker_id = request.GET.get("broker")
+    sauda_date = request.GET.get("date")
+
+    party = HeadParty.objects.filter(pk=party_id, org=org).first() if party_id else None
+    broker = Broker.objects.filter(pk=broker_id, org=org).first() if broker_id else None
+
+    suggested = generate_suggested_sauda_no(org, party, broker, sauda_date)
+    return JsonResponse({"suggested_no": suggested})
+
+
+def render_multi_delivery_form_with_preserved_data(request, post_data, error_msg, sauda_id=None):
+    """
+    Re-renders multi_delivery_form.html with request.POST data and delivery items preserved
+    on validation error, preventing data wipe and double entry for the user.
+    """
+    messages.error(request, error_msg)
+    org = request.current_org
+
+    party_pk = post_data.get("party")
+    broker_pk = post_data.get("broker")
+    firm_pk = post_data.get("firm")
+    item_pk = post_data.get("item")
+
+    party_obj = HeadParty.objects.filter(pk=party_pk, org=org).first() if party_pk else None
+    broker_obj = Broker.objects.filter(pk=broker_pk, org=org).first() if broker_pk else None
+    firm_obj = Firm.objects.filter(pk=firm_pk).first() if firm_pk else None
+    item_obj = HeadItem.objects.filter(pk=item_pk, org=org).first() if item_pk else None
+
+    sauda_date_str = post_data.get("sauda_date")
+    sauda_date_obj = None
+    if sauda_date_str:
+        try:
+            sauda_date_obj = datetime.strptime(sauda_date_str, "%Y-%m-%d").date()
+        except Exception:
+            sauda_date_obj = None
+
+    class PseudoMultiDeliverySauda:
+        def __init__(self):
+            self.id = sauda_id
+            self.pk = sauda_id
+            self.sauda_no = post_data.get("sauda_no", "")
+            self.sauda_type = post_data.get("sauda_type", "SALE").upper()
+            self.sauda_date = sauda_date_obj or date.today()
+            self.party = party_obj
+            self.broker = broker_obj
+            self.firm = firm_obj
+            self.item = item_obj
+            self.rate = to_decimal(post_data.get("rate", 0))
+            self.total_bora = to_decimal(post_data.get("total_bora", 0))
+            self.total_weight = to_decimal(post_data.get("total_weight", 0))
+            self.gross_amount = to_decimal(post_data.get("gross_amount", 0))
+            self.batavpercent = to_decimal(post_data.get("batavpercent", 0))
+            self.batavamt = to_decimal(post_data.get("batavamt", 0))
+            self.dr = to_decimal(post_data.get("dr", 0))
+            self.dramt = to_decimal(post_data.get("dramt", 0))
+            self.qi = to_decimal(post_data.get("qi", 0))
+            self.other = to_decimal(post_data.get("other", 0))
+            self.other_sign = post_data.get("other_sign", "-")
+            self.total = to_decimal(post_data.get("total", 0))
+            self.advance = to_decimal(post_data.get("advance", 0))
+            self.advance_sign = post_data.get("advance_sign", "-")
+            self.netamt = to_decimal(post_data.get("netamt", 0))
+            self.remark = post_data.get("remark", "")
+
+    pseudo_sauda = PseudoMultiDeliverySauda()
+    deliveries_json = post_data.get("deliveries_json") or "[]"
+
+    parties = HeadParty.objects.filter(org=org).order_by('partyname')
+    brokers = Broker.objects.filter(org=org).order_by('brokername')
+    items = HeadItem.objects.filter(org=org).order_by('item_name')
+    firms = Firm.objects.all().order_by('firmname')
+
+    return render(request, 'brokerapp/multi_delivery_form.html', {
+        'next_sauda_no': pseudo_sauda.sauda_no or generate_suggested_sauda_no(org, party=party_obj, broker=broker_obj, sauda_date=pseudo_sauda.sauda_date),
+        'today_date': pseudo_sauda.sauda_date,
+        'parties': parties,
+        'brokers': brokers,
+        'items': items,
+        'firms': firms,
+        'sauda': pseudo_sauda,
+        'deliveries_json': deliveries_json,
+    })
+
+
+@login_required
+def multi_delivery_create(request):
+    """
+    Create a new Multi-Delivery Sauda contract with delivery parts.
+    """
+    org = request.current_org
+
+    if request.method == "POST":
+        sauda_no = request.POST.get("sauda_no", "").strip()
+        sauda_type = request.POST.get("sauda_type", "SALE").upper()
+        sauda_date_str = request.POST.get("sauda_date")
+        sauda_date = datetime.strptime(sauda_date_str, "%Y-%m-%d").date() if sauda_date_str else date.today()
+
+        party_pk = request.POST.get("party")
+        broker_pk = request.POST.get("broker")
+        firm_pk = request.POST.get("firm")
+        item_pk = request.POST.get("item")
+
+        if not party_pk or not broker_pk or not item_pk:
+            return render_multi_delivery_form_with_preserved_data(request, request.POST, "Party, Broker, and Item are mandatory.")
+
+        party = get_object_or_404(HeadParty, pk=party_pk, org=org)
+        broker = get_object_or_404(Broker, pk=broker_pk, org=org)
+        item = get_object_or_404(HeadItem, pk=item_pk, org=org)
+        firm = get_object_or_404(Firm, pk=firm_pk) if firm_pk else None
+
+        rate = to_decimal(request.POST.get("rate", 0))
+        deliveries_json = request.POST.get("deliveries_json") or "[]"
+        try:
+            deliveries = json.loads(deliveries_json)
+        except Exception:
+            deliveries = []
+
+        if not deliveries:
+            return render_multi_delivery_form_with_preserved_data(request, request.POST, "Add at least one delivery part to save this sauda.")
+
+        # Validate each delivery's Awak No. for duplicates and registered range
+        seen_awaks = set()
+        for idx, d in enumerate(deliveries, start=1):
+            awk = str(d.get("awakno", "")).strip()
+            if awk and firm:
+                if awk in seen_awaks:
+                    return render_multi_delivery_form_with_preserved_data(request, request.POST, f"Duplicate Awak No. '{awk}' entered multiple times in delivery parts!")
+                seen_awaks.add(awk)
+
+                is_valid, err_msg = validate_awak_no(awk, firm, org)
+                if not is_valid:
+                    return render_multi_delivery_form_with_preserved_data(request, request.POST, f"Delivery Part #{idx}: {err_msg}")
+
+        # Sum delivery totals
+        calc_total_bora = sum((to_decimal(d.get("bora", 0)) for d in deliveries), Decimal("0"))
+        calc_total_weight = sum((to_decimal(d.get("weight", 0)) for d in deliveries), Decimal("0"))
+
+        # Financials
+        gross_amount = to_decimal(request.POST.get("gross_amount", 0))
+        if gross_amount == Decimal("0") and calc_total_weight > 0 and rate > 0:
+            gross_amount = (calc_total_weight * rate) / Decimal("100")
+
+        batavpercent = to_decimal(request.POST.get("batavpercent", 0))
+        batavamt = to_decimal(request.POST.get("batavamt", 0))
+        dr = to_decimal(request.POST.get("dr", 0))
+        dramt = to_decimal(request.POST.get("dramt", 0))
+        if dramt == Decimal("0") and dr > 0 and calc_total_weight > 0:
+            dramt = (calc_total_weight * dr) / Decimal("100")
+
+        qi = to_decimal(request.POST.get("qi", 0))
+        other = to_decimal(request.POST.get("other", 0))
+        other_sign = request.POST.get("other_sign", "-")
+        advance = to_decimal(request.POST.get("advance", 0))
+        advance_sign = request.POST.get("advance_sign", "-")
+
+        # Calculations
+        other_factor = 1 if other_sign == "+" else -1
+        advance_factor = 1 if advance_sign == "+" else -1
+
+        if sauda_type == "SALE":
+            total = gross_amount - batavamt - dramt - qi + (other * other_factor)
+        else:
+            total = gross_amount - batavamt + dramt - qi + (other * other_factor)
+
+        netamt = total + (advance * advance_factor)
+        remark = request.POST.get("remark", "").strip()
+
+        with transaction.atomic():
+            if not sauda_no:
+                count_saudas = MultiDeliverySauda.objects.filter(org=org).count()
+                sauda_no = f"MDS-{count_saudas + 1:04d}"
+
+            sauda = MultiDeliverySauda.objects.create(
+                sauda_no=sauda_no,
+                sauda_type=sauda_type,
+                org=org,
+                created_by=request.user,
+                sauda_date=sauda_date,
+                party=party,
+                broker=broker,
+                firm=firm,
+                item=item,
+                rate=rate,
+                total_bora=calc_total_bora,
+                total_weight=calc_total_weight,
+                gross_amount=gross_amount,
+                batavpercent=batavpercent,
+                batavamt=batavamt,
+                dr=dr,
+                dramt=dramt,
+                qi=qi,
+                other=other,
+                other_sign=other_sign,
+                total=total,
+                advance=advance,
+                advance_sign=advance_sign,
+                netamt=netamt,
+                remark=remark,
+            )
+
+            for d in deliveries:
+                d_date_str = d.get("date")
+                d_date = datetime.strptime(d_date_str, "%Y-%m-%d").date() if d_date_str else sauda_date
+                MultiDeliveryItem.objects.create(
+                    sauda=sauda,
+                    delivery_date=d_date,
+                    awakno=d.get("awakno", "").strip() or None,
+                    vehicleno=d.get("vehicleno", "").strip() or None,
+                    bora=to_decimal(d.get("bora", 0)),
+                    weight=to_decimal(d.get("weight", 0)),
+                    lotno=d.get("lotno", "").strip() or None,
+                    remark=d.get("remark", "").strip() or None,
+                )
+
+        messages.success(request, f"Multi-Delivery Sauda {sauda.sauda_no} saved successfully!")
+        return redirect("multi_delivery_list")
+
+    # GET: next sauda no (01_Party_Broker_DDMM)
+    next_sauda_no = generate_suggested_sauda_no(org, sauda_date=date.today())
+
+    parties = HeadParty.objects.filter(org=org).order_by('partyname')
+    brokers = Broker.objects.filter(org=org).order_by('brokername')
+    items = HeadItem.objects.filter(org=org).order_by('item_name')
+    firms = Firm.objects.all().order_by('firmname')
+
+    return render(request, 'brokerapp/multi_delivery_form.html', {
+        'next_sauda_no': next_sauda_no,
+        'today_date': date.today(),
+        'parties': parties,
+        'brokers': brokers,
+        'items': items,
+        'firms': firms,
+        'sauda': None,
+        'deliveries_json': '[]',
+    })
+
+
+@login_required
+def multi_delivery_edit(request, pk):
+    """
+    Edit an existing Multi-Delivery Sauda contract.
+    """
+    org = request.current_org
+    sauda = get_object_or_404(MultiDeliverySauda, pk=pk, org=org)
+
+    if request.method == "POST":
+        sauda_no = request.POST.get("sauda_no", sauda.sauda_no).strip()
+        sauda_type = request.POST.get("sauda_type", sauda.sauda_type).upper()
+        sauda_date_str = request.POST.get("sauda_date")
+        sauda_date = datetime.strptime(sauda_date_str, "%Y-%m-%d").date() if sauda_date_str else sauda.sauda_date
+
+        party_pk = request.POST.get("party")
+        broker_pk = request.POST.get("broker")
+        firm_pk = request.POST.get("firm")
+        item_pk = request.POST.get("item")
+
+        party = get_object_or_404(HeadParty, pk=party_pk, org=org)
+        broker = get_object_or_404(Broker, pk=broker_pk, org=org)
+        item = get_object_or_404(HeadItem, pk=item_pk, org=org)
+        firm = get_object_or_404(Firm, pk=firm_pk) if firm_pk else None
+
+        rate = to_decimal(request.POST.get("rate", 0))
+        deliveries_json = request.POST.get("deliveries_json") or "[]"
+        try:
+            deliveries = json.loads(deliveries_json)
+        except Exception:
+            deliveries = []
+
+        if not deliveries:
+            return render_multi_delivery_form_with_preserved_data(request, request.POST, "Add at least one delivery part to save this sauda.", sauda_id=pk)
+
+        # Validate each delivery's Awak No.
+        seen_awaks = set()
+        for idx, d in enumerate(deliveries, start=1):
+            awk = str(d.get("awakno", "")).strip()
+            if awk and firm:
+                if awk in seen_awaks:
+                    return render_multi_delivery_form_with_preserved_data(request, request.POST, f"Duplicate Awak No. '{awk}' entered multiple times in delivery parts!", sauda_id=pk)
+                seen_awaks.add(awk)
+
+                is_valid, err_msg = validate_awak_no(awk, firm, org, exclude_multi_delivery_sauda_id=sauda.pk)
+                if not is_valid:
+                    return render_multi_delivery_form_with_preserved_data(request, request.POST, f"Delivery Part #{idx}: {err_msg}", sauda_id=pk)
+
+        calc_total_bora = sum((to_decimal(d.get("bora", 0)) for d in deliveries), Decimal("0"))
+        calc_total_weight = sum((to_decimal(d.get("weight", 0)) for d in deliveries), Decimal("0"))
+
+        gross_amount = to_decimal(request.POST.get("gross_amount", 0))
+        if gross_amount == Decimal("0") and calc_total_weight > 0 and rate > 0:
+            gross_amount = (calc_total_weight * rate) / Decimal("100")
+
+        batavpercent = to_decimal(request.POST.get("batavpercent", 0))
+        batavamt = to_decimal(request.POST.get("batavamt", 0))
+        dr = to_decimal(request.POST.get("dr", 0))
+        dramt = to_decimal(request.POST.get("dramt", 0))
+        if dramt == Decimal("0") and dr > 0 and calc_total_weight > 0:
+            dramt = (calc_total_weight * dr) / Decimal("100")
+
+        qi = to_decimal(request.POST.get("qi", 0))
+        other = to_decimal(request.POST.get("other", 0))
+        other_sign = request.POST.get("other_sign", "-")
+        advance = to_decimal(request.POST.get("advance", 0))
+        advance_sign = request.POST.get("advance_sign", "-")
+
+        other_factor = 1 if other_sign == "+" else -1
+        advance_factor = 1 if advance_sign == "+" else -1
+
+        if sauda_type == "SALE":
+            total = gross_amount - batavamt - dramt - qi + (other * other_factor)
+        else:
+            total = gross_amount - batavamt + dramt - qi + (other * other_factor)
+
+        netamt = total + (advance * advance_factor)
+        remark = request.POST.get("remark", "").strip()
+
+        with transaction.atomic():
+            sauda.sauda_no = sauda_no
+            sauda.sauda_type = sauda_type
+            sauda.sauda_date = sauda_date
+            sauda.party = party
+            sauda.broker = broker
+            sauda.firm = firm
+            sauda.item = item
+            sauda.rate = rate
+            sauda.total_bora = calc_total_bora
+            sauda.total_weight = calc_total_weight
+            sauda.gross_amount = gross_amount
+            sauda.batavpercent = batavpercent
+            sauda.batavamt = batavamt
+            sauda.dr = dr
+            sauda.dramt = dramt
+            sauda.qi = qi
+            sauda.other = other
+            sauda.other_sign = other_sign
+            sauda.total = total
+            sauda.advance = advance
+            sauda.advance_sign = advance_sign
+            sauda.netamt = netamt
+            sauda.remark = remark
+            sauda.save()
+
+            sauda.deliveries.all().delete()
+            for d in deliveries:
+                d_date_str = d.get("date")
+                d_date = datetime.strptime(d_date_str, "%Y-%m-%d").date() if d_date_str else sauda_date
+                MultiDeliveryItem.objects.create(
+                    sauda=sauda,
+                    delivery_date=d_date,
+                    awakno=d.get("awakno", "").strip() or None,
+                    vehicleno=d.get("vehicleno", "").strip() or None,
+                    bora=to_decimal(d.get("bora", 0)),
+                    weight=to_decimal(d.get("weight", 0)),
+                    lotno=d.get("lotno", "").strip() or None,
+                    remark=d.get("remark", "").strip() or None,
+                )
+
+        messages.success(request, f"Multi-Delivery Sauda {sauda.sauda_no} updated successfully!")
+        return redirect("multi_delivery_list")
+
+    # GET: Existing deliveries json
+    existing_deliveries = []
+    for d in sauda.deliveries.all():
+        existing_deliveries.append({
+            "date": d.delivery_date.strftime("%Y-%m-%d") if d.delivery_date else "",
+            "awakno": d.awakno or "",
+            "vehicleno": d.vehicleno or "",
+            "bora": float(d.bora or 0),
+            "weight": float(d.weight or 0),
+            "lotno": d.lotno or "",
+            "remark": d.remark or "",
+        })
+
+    parties = HeadParty.objects.filter(org=org).order_by('partyname')
+    brokers = Broker.objects.filter(org=org).order_by('brokername')
+    items = HeadItem.objects.filter(org=org).order_by('item_name')
+    firms = Firm.objects.all().order_by('firmname')
+
+    return render(request, 'brokerapp/multi_delivery_form.html', {
+        'next_sauda_no': sauda.sauda_no,
+        'today_date': sauda.sauda_date,
+        'parties': parties,
+        'brokers': brokers,
+        'items': items,
+        'firms': firms,
+        'sauda': sauda,
+        'deliveries_json': json.dumps(existing_deliveries),
+    })
+
+
+@login_required
+def multi_delivery_delete(request, pk):
+    """
+    Delete a Multi-Delivery Sauda and its deliveries.
+    """
+    org = request.current_org
+    sauda = get_object_or_404(MultiDeliverySauda, pk=pk, org=org)
+    s_no = sauda.sauda_no
+    sauda.delete()
+    messages.success(request, f"Multi-Delivery Sauda {s_no} deleted successfully.")
+    return redirect("multi_delivery_list")
+
+
+@login_required
+def multi_delivery_pdf(request, pk):
+    """
+    Generate professional printable PDF for Multi-Delivery Sauda invoice.
+    """
+    org = request.current_org
+    sauda = get_object_or_404(MultiDeliverySauda, pk=pk, org=org)
+
+    pdf = get_unicode_pdf(orientation="P", unit="mm", format="A4")
+    font_name = getattr(pdf, "default_font_name", "Helvetica")
+    pdf.set_margins(15, 15, 15)
+    pdf.add_page()
+
+    # Header
+    org_name = getattr(org, "name", str(org)) if org else ""
+    if org_name:
+        pdf.set_font(font_name, "B", 16)
+        pdf.cell(0, 8, str(org_name), ln=True, align="C")
+
+    pdf.set_font(font_name, "B", 12)
+    sauda_label = f"MULTI-DELIVERY {sauda.get_sauda_type_display().upper()} SAUDA CONTRACT"
+    pdf.cell(0, 7, sauda_label, ln=True, align="C")
+    pdf.set_font(font_name, "", 9)
+    pdf.cell(0, 5, f"Date: {sauda.sauda_date.strftime('%d-%m-%Y')}  |  Sauda No: {sauda.sauda_no}", ln=True, align="C")
+    pdf.ln(3)
+
+    # Metadata Grid
+    pdf.set_fill_color(245, 245, 245)
+    pdf.set_font(font_name, "B", 9)
+    pdf.cell(90, 6, f"Party: {sauda.party.partyname if sauda.party else '-'}", border=1, fill=True)
+    pdf.cell(90, 6, f"Broker: {sauda.broker.brokername if sauda.broker else '-'}", border=1, ln=True, fill=True)
+
+    pdf.cell(90, 6, f"Firm: {sauda.firm.firmname if sauda.firm else '-'}", border=1)
+    pdf.cell(90, 6, f"Commodity / Item: {sauda.item.item_name if sauda.item else '-'}", border=1, ln=True)
+
+    pdf.cell(90, 6, f"Contract Rate: Rs. {sauda.rate:.2f} per Qtl", border=1, fill=True)
+    pdf.cell(90, 6, f"Contract Type: {sauda.get_sauda_type_display()}", border=1, ln=True, fill=True)
+    pdf.ln(4)
+
+    # Deliveries Table
+    headers = ["#", "Delivery Date", "Awak No", "Vehicle No", "Bora", "Weight (Qtl)", "Lot No"]
+    widths = [10, 28, 25, 32, 22, 28, 35]
+
+    pdf.set_fill_color(230, 240, 255)
+    pdf.set_font(font_name, "B", 9)
+    for i, h in enumerate(headers):
+        pdf.cell(widths[i], 7, h, border=1, align="C", fill=True)
+    pdf.ln(7)
+
+    pdf.set_font(font_name, "", 8)
+    for idx, d in enumerate(sauda.deliveries.all(), start=1):
+        pdf.cell(widths[0], 6, str(idx), border=1, align="C")
+        pdf.cell(widths[1], 6, d.delivery_date.strftime('%d-%m-%Y') if d.delivery_date else "-", border=1, align="C")
+        pdf.cell(widths[2], 6, str(d.awakno or "-"), border=1, align="C")
+        pdf.cell(widths[3], 6, str(d.vehicleno or "-"), border=1, align="L")
+        pdf.cell(widths[4], 6, f"{d.bora:.0f}", border=1, align="R")
+        pdf.cell(widths[5], 6, f"{d.weight:.2f}", border=1, align="R")
+        pdf.cell(widths[6], 6, str(d.lotno or "-"), border=1, align="L")
+        pdf.ln(6)
+
+    # Totals Row
+    pdf.set_font(font_name, "B", 9)
+    pdf.cell(widths[0] + widths[1] + widths[2] + widths[3], 7, "Total Deliveries", border=1, align="R")
+    pdf.cell(widths[4], 7, f"{sauda.total_bora:.0f}", border=1, align="R")
+    pdf.cell(widths[5], 7, f"{sauda.total_weight:.2f}", border=1, align="R")
+    pdf.cell(widths[6], 7, "", border=1)
+    pdf.ln(8)
+
+    # Deductions Summary Box
+    ded_box_x = pdf.w - 15 - 90
+    ded_lines = [
+        ("Gross Commodity Amount", f"{sauda.gross_amount:.2f}"),
+    ]
+    if sauda.batavamt:
+        ded_lines.append((f"Batav ({sauda.batavpercent:.2f}%) (-)", f"{sauda.batavamt:.2f}"))
+    if sauda.dramt:
+        sign = "(-)" if sauda.sauda_type == "SALE" else "(+)"
+        ded_lines.append((f"Dalali ({sauda.dr:.2f}/Q) {sign}", f"{sauda.dramt:.2f}"))
+    if sauda.qi:
+        ded_lines.append(("Per Lot Expenses (-)", f"{sauda.qi:.2f}"))
+    if sauda.other:
+        ded_lines.append((f"Other ({sauda.other_sign})", f"{sauda.other:.2f}"))
+    if sauda.advance:
+        ded_lines.append((f"Advance ({sauda.advance_sign})", f"{sauda.advance:.2f}"))
+    ded_lines.append(("Net Sauda Payable / Receivable", f"{sauda.netamt:.2f}"))
+
+    for lbl, v in ded_lines:
+        pdf.set_x(ded_box_x)
+        is_net = (lbl == "Net Sauda Payable / Receivable")
+        pdf.set_font(font_name, "B" if is_net else "", 9)
+        pdf.cell(55, 6, lbl, border=0, align="R")
+        pdf.cell(35, 6, v, border=0, align="R")
+        pdf.ln(6)
+
+    if sauda.remark:
+        pdf.ln(3)
+        pdf.set_font(font_name, "I", 8)
+        pdf.cell(0, 5, f"Remark: {sauda.remark}", ln=True)
+
+    buf = io.BytesIO()
+    pdf.output(buf)
+    buf.seek(0)
+    resp = HttpResponse(buf.read(), content_type="application/pdf")
+    from django.utils.text import slugify
+    safe_name = slugify(sauda.sauda_no) or "sauda"
+    resp["Content-Disposition"] = f'inline; filename="multi_delivery_{safe_name}.pdf"'
+    return resp
+
+
 # ---------- original party_statement (uses helper) ----------
 class PartyStatementView(TemplateView):
     """
@@ -3741,10 +6763,18 @@ class PartyStatementView(TemplateView):
 
         
 
+        sauda_items = []
+        for e in entries:
+            obj = e.get("obj")
+            etype = e.get("type")
+            if etype in ("sale", "purchase") and obj:
+                sauda_items.append((etype, obj))
+
         ctx = {
             "parties": parties,
             "selected": head,
             "entries": entries,
+            "sauda_items": sauda_items,
             "total_debit": total_debit,
             "total_credit": total_credit,
             "balance": balance,
@@ -3915,69 +6945,164 @@ class PartyStatementView(TemplateView):
 
         # ---------- pdf ----------
         if action == "pdf":
-            if FPDF is None:
-                return HttpResponse(
-                    "Required package 'fpdf' not installed. Install with: pip install fpdf",
-                    content_type="text/plain",
-                    status=500
-                )
-
-            # helper to avoid FPDF unicode errors (keeps ascii only)
-            def safe_text(val, maxlen=None):
-                s = "" if val is None else str(val)
-                s = s.replace("—", "-").replace("–", "-")
-                s = "".join(ch if ord(ch) < 128 else "?" for ch in s)
-                return s[:maxlen] if maxlen else s
-
             try:
-                pdf = FPDF()
+                pdf = get_unicode_pdf()
+                font_name = getattr(pdf, "default_font_name", "Helvetica")
                 pdf.add_page()
-                pdf.set_auto_page_break(auto=True, margin=10)
+                pdf.set_auto_page_break(auto=True, margin=15)
 
-                # Header
-                pdf.set_font("Helvetica", "B", 14)
-                pdf.cell(0, 10, safe_text(f"Party Statement - {head.partyname}", 140), ln=True, align="C")
-                pdf.set_font("Helvetica", "", 10)
-                pdf.cell(0, 6, safe_text(f"Generated on: {date.today().strftime('%d-%m-%Y')}", 80), ln=True, align="C")
+                # Page 1: Executive Ledger Summary
+                org_name = getattr(request.current_org, "name", "") if hasattr(request, "current_org") else ""
+                if org_name:
+                    pdf.set_font(font_name, "B", 14)
+                    pdf.cell(0, 7, str(org_name), ln=True, align="C")
+
+                pdf.set_font(font_name, "B", 13)
+                pdf.cell(0, 8, f"Party Statement - {head.partyname}", ln=True, align="C")
+                pdf.set_font(font_name, "", 9)
+                pdf.cell(0, 5, f"Generated on: {date.today().strftime('%d-%m-%Y')}", ln=True, align="C")
                 pdf.ln(4)
 
                 headers = ["Entry No", "Date", "Debit", "Credit", "Firm", "Remark", "Balance"]
-                widths = widths = [18, 20, 22, 22, 24, 60, 24]
+                widths = [18, 20, 22, 22, 24, 60, 24]
 
-                pdf.set_font("Helvetica", "B", 9)
+                pdf.set_fill_color(230, 240, 255)
+                pdf.set_font(font_name, "B", 9)
                 for i, h in enumerate(headers):
-                    pdf.cell(widths[i], 8, safe_text(h, 40), border=1, align="C")
+                    pdf.cell(widths[i], 8, str(h), border=1, align="C", fill=True)
                 pdf.ln(8)
 
-                pdf.set_font("Helvetica", "", 9)
+                pdf.set_font(font_name, "", 8)
                 for e in entries:
                     vals = [
-                        safe_text(e.get("entry_no", ""), 20),
-                        safe_text(e["date"].strftime("%Y-%m-%d") if e["date"] else "", 20),
-                        safe_text(f"{(e.get('debit') or Decimal('0')):.2f}", 20),
-                        safe_text(f"{(e.get('credit') or Decimal('0')):.2f}", 20),
-                        safe_text(e.get("firm_name", ""), 28),
-                        safe_text(e.get("remark", ""), 120),
-                        safe_text(f"{(e.get('balance') or Decimal('0')):.2f}", 20),
+                        str(e.get("entry_no", "")),
+                        e["date"].strftime("%Y-%m-%d") if e.get("date") else "",
+                        f"{(e.get('debit') or Decimal('0')):.2f}",
+                        f"{(e.get('credit') or Decimal('0')):.2f}",
+                        str(e.get("firm_name", "")),
+                        str(e.get("remark", "")),
+                        f"{(e.get('balance') or Decimal('0')):.2f}",
                     ]
                     for i, v in enumerate(vals):
-                        pdf.cell(widths[i], 7, v, border=1, align="L" if i in (0, 1, 4) else "R")
-                    pdf.ln(7)
+                        pdf.cell(widths[i], 6, v, border=1, align="L" if i in (0, 1, 4) else "R")
+                    pdf.ln(6)
 
-                pdf.set_font("Helvetica", "B", 9)
-                pdf.cell(widths[0] + widths[1], 8, safe_text("TOTAL", 40), border=1, align="L")
-                pdf.cell(widths[2], 8, safe_text(f"{total_debit:.2f}", 20), border=1, align="R")
-                pdf.cell(widths[3], 8, safe_text(f"{total_credit:.2f}", 20), border=1, align="R")
-                pdf.cell(widths[4], 8, "", border=1, align="R")   # Firm blank
-                pdf.cell(widths[5], 8, "", border=1, align="R")   # Remark blank
-                pdf.cell(widths[6], 8, safe_text(f"{balance:.2f}", 20), border=1, align="R")  # Balance total
+                pdf.set_font(font_name, "B", 9)
+                pdf.cell(widths[0] + widths[1], 8, "TOTAL", border=1, align="L")
+                pdf.cell(widths[2], 8, f"{total_debit:.2f}", border=1, align="R")
+                pdf.cell(widths[3], 8, f"{total_credit:.2f}", border=1, align="R")
+                pdf.cell(widths[4], 8, "", border=1, align="R")
+                pdf.cell(widths[5], 8, "", border=1, align="R")
+                pdf.cell(widths[6], 8, f"{balance:.2f}", border=1, align="R")
 
+                # Page 2+: Detailed Sauda & Invoice Audit Trail (Backside sheets)
+                sauda_items = []
+                for e in entries:
+                    obj = e.get("obj")
+                    etype = e.get("type")
+                    if etype in ("sale", "purchase") and obj:
+                        sauda_items.append((etype, obj))
+
+                if sauda_items:
+                    pdf.add_page()
+                    pdf.set_font(font_name, "B", 12)
+                    pdf.cell(0, 8, "DETAILED SAUDA & INVOICE CALCULATION AUDIT TRAIL", ln=True, align="C")
+                    pdf.set_font(font_name, "I", 9)
+                    pdf.cell(0, 5, f"Complete Item & Deduction Breakdown for {head.partyname}", ln=True, align="C")
+                    pdf.ln(5)
+
+                    for etype, master in sauda_items:
+                        # Ensure space for header + rows + deductions (approx 65mm minimum)
+                        if pdf.get_y() > 220:
+                            pdf.add_page()
+
+                        is_sale = (etype == "sale")
+                        label_type = "SALE INVOICE" if is_sale else "PURCHASE INVOICE"
+                        sno_val = getattr(master, "serial_no", "-") or "-"
+                        inv_val = getattr(master, "invno", "-") or "-"
+                        date_val = master.invdate.strftime("%d-%m-%Y") if master.invdate else "-"
+                        firm_name = getattr(master.firm, "firmname", "-") if getattr(master, "firm", None) else "-"
+                        broker_name = getattr(master.broker, "brokername", "-") if getattr(master, "broker", None) else "-"
+                        veh_val = getattr(master, "vehicleno", "-") or "-"
+                        rst_val = getattr(master, "extra", "-") or "-"
+
+                        # Sauda Card Header Banner
+                        pdf.set_fill_color(240, 240, 240)
+                        pdf.set_font(font_name, "B", 9)
+                        pdf.cell(0, 6, f"[{label_type}] Inv No: {inv_val}  |  S. No: {sno_val}  |  Date: {date_val}  |  Firm: {firm_name}", border=1, ln=True, fill=True)
+
+                        pdf.set_font(font_name, "", 8)
+                        meta_info = f"Broker: {broker_name}   |   Vehicle: {veh_val}   |   RST: {rst_val}"
+                        pdf.cell(0, 5, meta_info, border="LR", ln=True)
+
+                        # Item breakdown table
+                        item_headers = ["Lot No", "Item", "Bora", "BN", "BO", "TBWt", "FrkWt", "Net Qty", "Rate", "Amount"]
+                        item_widths  = [18, 36, 15, 14, 14, 16, 15, 18, 16, 18]
+
+                        pdf.set_font(font_name, "B", 8)
+                        for idx, h in enumerate(item_headers):
+                            pdf.cell(item_widths[idx], 6, h, border=1, align="C")
+                        pdf.ln(6)
+
+                        pdf.set_font(font_name, "", 8)
+                        details = master.details.all()
+                        for d in details:
+                            if pdf.get_y() > 260:
+                                pdf.add_page()
+                            d_row = [
+                                str(getattr(d, "lotno", "-") or "-"),
+                                str(d.item.item_name if getattr(d, "item", None) else ""),
+                                f"{getattr(d, 'bora', 0):.0f}",
+                                f"{getattr(d, 'bn', 0):.0f}",
+                                f"{getattr(d, 'bo', 0):.0f}",
+                                f"{getattr(d, 'tbwt', 0):.2f}",
+                                f"{getattr(d, 'frkwt', 0):.2f}",
+                                f"{getattr(d, 'qty', 0):.2f}",
+                                f"{getattr(d, 'rate', 0):.2f}",
+                                f"{getattr(d, 'amount', 0):.2f}",
+                            ]
+                            for idx, val in enumerate(d_row):
+                                align = "L" if idx in (0, 1) else "R"
+                                pdf.cell(item_widths[idx], 5, val, border=1, align=align)
+                            pdf.ln(5)
+
+                        # Deductions & Net Block
+                        if pdf.get_y() > 240:
+                            pdf.add_page()
+
+                        ded_lines = [("Gross Commodity Amount", f"{master.totalamt:.2f}")]
+                        if getattr(master, "bora_amt", 0):
+                            ded_lines.append(("Bora Amount (+)", f"{master.bora_amt:.2f}"))
+                        if getattr(master, "batavamt", 0):
+                            ded_lines.append((f"Batav ({master.batavpercent:.2f}%) (-)", f"{master.batavamt:.2f}"))
+                        if getattr(master, "dramt", 0):
+                            sign_str = "(-)" if is_sale else "(+)"
+                            ded_lines.append((f"Dalali ({master.dr:.2f}/Q) {sign_str}", f"{master.dramt:.2f}"))
+                        if getattr(master, "qi", 0):
+                            ded_lines.append(("Per Lot Expenses (-)", f"{master.qi:.2f}"))
+                        if getattr(master, "other", 0):
+                            ded_lines.append((f"Other ({getattr(master, 'other_sign', '-')})", f"{master.other:.2f}"))
+                        if getattr(master, "advance", 0):
+                            ded_lines.append((f"Advance ({getattr(master, 'advance_sign', '-')})", f"{master.advance:.2f}"))
+                        ded_lines.append(("Net Sauda Amount", f"{master.netamt:.2f}"))
+
+                        ded_box_x = pdf.w - 15 - 90
+                        for lbl, v in ded_lines:
+                            pdf.set_x(ded_box_x)
+                            is_net = (lbl == "Net Sauda Amount")
+                            pdf.set_font(font_name, "B" if is_net else "", 8)
+                            pdf.cell(55, 5, lbl, border=0, align="R")
+                            pdf.cell(35, 5, v, border=0, align="R")
+                            pdf.ln(5)
+
+                        pdf.ln(4)
 
                 buf = io.BytesIO()
                 pdf.output(buf)
                 buf.seek(0)
                 resp = HttpResponse(buf.read(), content_type="application/pdf")
-                safe_name = "".join(ch if ord(ch) < 128 else "?" for ch in head.partyname)[:40]
+                from django.utils.text import slugify
+                safe_name = slugify(head.partyname) or f"party_{head.pk}"
                 resp["Content-Disposition"] = f'inline; filename="party_statement_{safe_name}.pdf"'
                 return resp
             except Exception as exc:
@@ -4014,7 +7139,7 @@ class PartyStatementView(TemplateView):
                 "type": "open",
             })
 
-        for s in SaleMaster.objects.filter(party=head).order_by("invdate"):
+        for s in SaleMaster.objects.filter(party=head).prefetch_related('details__item').select_related('broker', 'firm').order_by("invdate"):
             entries.append({"entry_no": s.invno, 
                             "date": s.invdate,
                             "debit": s.netamt, 
@@ -4022,8 +7147,9 @@ class PartyStatementView(TemplateView):
                             "remark": f"Sale - {s.remark}" if s.remark else f"Sale Inv#{s.invno}",
                             "firm_name": firm_label_from(s),
                             "type": "sale",
+                            "obj": s,
                            })
-        for p in PurchaseMaster.objects.filter(party=head).order_by("invdate"):
+        for p in PurchaseMaster.objects.filter(party=head).prefetch_related('details__item').select_related('broker', 'firm').order_by("invdate"):
             entries.append({"entry_no": p.invno,
                             "date": p.invdate,
                             "debit": Decimal("0"),
@@ -4031,6 +7157,7 @@ class PartyStatementView(TemplateView):
                             "remark": f"Purchase - {p.remark}" if p.remark else f"Purchase Inv#{p.invno}",
                             "firm_name": firm_label_from(p),
                             "type": "purchase",
+                            "obj": p,
                         })
         for n in NaameEntry.objects.filter(party=head).order_by('daily_page__date'):
             entries.append({"entry_no": n.entry_no,
@@ -4050,6 +7177,19 @@ class PartyStatementView(TemplateView):
                             "firm_name": firm_label_from(j),
                             "type": "jama",
                         })
+        for md in MultiDeliverySauda.objects.filter(party=head).prefetch_related('deliveries').select_related('broker', 'firm', 'item').order_by("sauda_date"):
+            is_sale = (md.sauda_type == "SALE")
+            entries.append({
+                "entry_no": f"MDS-{md.sauda_no}",
+                "date": md.sauda_date,
+                "debit": md.netamt if is_sale else Decimal("0"),
+                "credit": Decimal("0") if is_sale else md.netamt,
+                "remark": f"Multi-Delivery {md.get_sauda_type_display()} - {md.remark}" if md.remark else f"Multi-Delivery {md.get_sauda_type_display()} #{md.sauda_no}",
+                "firm_name": md.firm.firmname if md.firm else "-",
+                "type": "multi_delivery",
+                "raw_entry_no": md.id,
+                "obj": md,
+            })
         # sort + totals + running balance
         # sort entries: "OPEN" first, then by date
         from datetime import datetime
@@ -4182,10 +7322,18 @@ class BrokerStatementView(TemplateView):
         print(f"DEBUG: Selected broker: {selected}")
         entries, total_debit, total_credit, balance = self._build_entries(selected)
 
+        sauda_items = []
+        for e in entries:
+            obj = e.get("obj")
+            etype = e.get("type")
+            if etype in ("sale", "purchase") and obj:
+                sauda_items.append((etype, obj))
+
         ctx = {
             "brokers": brokers, # list for dropdown
             "selected": selected,
             "entries": entries,
+            "sauda_items": sauda_items,
             "total_debit": total_debit,
             "total_credit": total_credit,
             "balance": balance,
@@ -4198,7 +7346,8 @@ class BrokerStatementView(TemplateView):
             return self.render_to_response(ctx)
 
         # printable HTML
-        if action == "print":
+        if action in ("print", "print_detailed"):
+            ctx["print_details"] = (action == "print_detailed")
             return render(request, self.printable_template, ctx)
 
         # excel export
@@ -4247,63 +7396,168 @@ class BrokerStatementView(TemplateView):
 
         # pdf export
         if action == "pdf":
-            if FPDF is None:
-                return HttpResponse(
-                    "Required package 'fpdf' not installed. Install with: pip install fpdf",
-                    content_type="text/plain",
-                    status=500
-                )
-
-            def safe_text(val, maxlen=None):
-                s = "" if val is None else str(val)
-                s = s.replace("—", "-").replace("–", "-")
-                s = "".join(ch if ord(ch) < 128 else "?" for ch in s)
-                return s[:maxlen] if maxlen else s
-
             try:
-                pdf = FPDF()
+                pdf = get_unicode_pdf()
+                font_name = getattr(pdf, "default_font_name", "Helvetica")
                 pdf.add_page()
-                pdf.set_auto_page_break(auto=True, margin=10)
+                pdf.set_auto_page_break(auto=True, margin=15)
 
-                pdf.set_font("Helvetica", "B", 14)
-                pdf.cell(0, 10, safe_text(f"Broker Statement - {selected.brokername}", 140), ln=True, align="C")
-                pdf.set_font("Helvetica", "", 10)
-                pdf.cell(0, 6, safe_text(f"Generated on: {date.today().strftime('%d-%m-%Y')}", 80), ln=True, align="C")
+                # Page 1: Executive Ledger Summary
+                org_name = getattr(request.current_org, "name", "") if hasattr(request, "current_org") else ""
+                if org_name:
+                    pdf.set_font(font_name, "B", 14)
+                    pdf.cell(0, 7, str(org_name), ln=True, align="C")
+
+                pdf.set_font(font_name, "B", 13)
+                pdf.cell(0, 8, f"Broker Statement - {selected.brokername}", ln=True, align="C")
+                pdf.set_font(font_name, "", 9)
+                pdf.cell(0, 5, f"Generated on: {date.today().strftime('%d-%m-%Y')}", ln=True, align="C")
                 pdf.ln(4)
 
                 headers = ["Entry No", "Date", "Debit", "Credit", "Remark", "Balance"]
                 widths = [22, 22, 28, 28, 60, 30]
-                pdf.set_font("Helvetica", "B", 9)
+
+                pdf.set_fill_color(230, 240, 255)
+                pdf.set_font(font_name, "B", 9)
                 for i, h in enumerate(headers):
-                    pdf.cell(widths[i], 8, safe_text(h, 40), border=1, align="C")
+                    pdf.cell(widths[i], 8, str(h), border=1, align="C", fill=True)
                 pdf.ln(8)
 
-                pdf.set_font("Helvetica", "", 9)
+                pdf.set_font(font_name, "", 8)
                 for e in entries:
+                    remark_txt = str(e.get("remark", ""))
+                    while len(remark_txt) > 1 and pdf.get_string_width(remark_txt + "...") > (widths[4] - 2):
+                        remark_txt = remark_txt[:-1]
+                    if remark_txt and remark_txt != str(e.get("remark", "")):
+                        remark_txt += "..."
+
                     vals = [
-                        safe_text(e.get("entry_no", ""), 20),
-                        safe_text(e["date"].strftime("%Y-%m-%d") if e["date"] else "", 20),
-                        safe_text(f"{(e.get('debit') or Decimal('0')):.2f}", 20),
-                        safe_text(f"{(e.get('credit') or Decimal('0')):.2f}", 20),
-                        safe_text(e.get("remark", ""), 120),
-                        safe_text(f"{(e.get('balance') or Decimal('0')):.2f}", 20),
+                        str(e.get("entry_no", "")),
+                        e["date"].strftime("%Y-%m-%d") if e.get("date") else "",
+                        f"{(e.get('debit') or Decimal('0')):.2f}",
+                        f"{(e.get('credit') or Decimal('0')):.2f}",
+                        remark_txt,
+                        f"{(e.get('balance') or Decimal('0')):.2f}",
                     ]
                     for i, v in enumerate(vals):
-                        pdf.cell(widths[i], 7, v, border=1, align="L" if i in (0, 1, 4) else "R")
-                    pdf.ln(7)
+                        pdf.cell(widths[i], 6, v, border=1, align="L" if i in (0, 1, 4) else "R")
+                    pdf.ln(6)
 
-                pdf.set_font("Helvetica", "B", 9)
-                pdf.cell(widths[0] + widths[1], 8, safe_text("TOTAL", 40), border=1, align="L")
-                pdf.cell(widths[2], 8, safe_text(f"{total_debit:.2f}", 20), border=1, align="R")
-                pdf.cell(widths[3], 8, safe_text(f"{total_credit:.2f}", 20), border=1, align="R")
+                pdf.set_font(font_name, "B", 9)
+                pdf.cell(widths[0] + widths[1], 8, "TOTAL", border=1, align="L")
+                pdf.cell(widths[2], 8, f"{total_debit:.2f}", border=1, align="R")
+                pdf.cell(widths[3], 8, f"{total_credit:.2f}", border=1, align="R")
                 pdf.cell(widths[4], 8, "", border=1, align="R")
-                pdf.cell(widths[5], 8, safe_text(f"{balance:.2f}", 20), border=1, align="R")
+                pdf.cell(widths[5], 8, f"{balance:.2f}", border=1, align="R")
+
+                # Page 2+: Detailed Sauda & Invoice Audit Trail (Backside sheets)
+                sauda_items = []
+                for e in entries:
+                    obj = e.get("obj")
+                    etype = e.get("type")
+                    if etype in ("sale", "purchase") and obj:
+                        sauda_items.append((etype, obj))
+
+                if sauda_items:
+                    pdf.add_page()
+                    pdf.set_font(font_name, "B", 12)
+                    pdf.cell(0, 8, "DETAILED SAUDA & INVOICE CALCULATION AUDIT TRAIL", ln=True, align="C")
+                    pdf.set_font(font_name, "I", 9)
+                    pdf.cell(0, 5, f"Complete Item & Deduction Breakdown for Broker {selected.brokername}", ln=True, align="C")
+                    pdf.ln(5)
+
+                    for etype, master in sauda_items:
+                        if pdf.get_y() > 220:
+                            pdf.add_page()
+
+                        is_sale = (etype == "sale")
+                        label_type = "SALE INVOICE" if is_sale else "PURCHASE INVOICE"
+                        sno_val = getattr(master, "serial_no", "-") or "-"
+                        inv_val = getattr(master, "invno", "-") or "-"
+
+                        date_val = master.invdate.strftime("%d-%m-%Y") if master.invdate else "-"
+                        firm_name = getattr(master.firm, "firmname", "-") if getattr(master, "firm", None) else "-"
+                        party_name = getattr(master.party, "partyname", "-") if getattr(master, "party", None) else "-"
+                        veh_val = getattr(master, "vehicleno", "-") or "-"
+                        rst_val = getattr(master, "extra", "-") or "-"
+
+                        # Sauda Card Header Banner
+                        pdf.set_fill_color(240, 240, 240)
+                        pdf.set_font(font_name, "B", 9)
+                        pdf.cell(0, 6, f"[{label_type}] Inv No: {inv_val}  |  S. No: {sno_val}  |  Date: {date_val}  |  Firm: {firm_name}", border=1, ln=True, fill=True)
+
+                        pdf.set_font(font_name, "", 8)
+                        meta_info = f"Party: {party_name}   |   Vehicle: {veh_val}   |   RST: {rst_val}"
+                        pdf.cell(0, 5, meta_info, border="LR", ln=True)
+
+                        # Item breakdown table
+                        item_headers = ["Lot No", "Item", "Bora", "BN", "BO", "TBWt", "FrkWt", "Net Qty", "Rate", "Amount"]
+                        item_widths  = [18, 36, 15, 14, 14, 16, 15, 18, 16, 18]
+
+                        pdf.set_font(font_name, "B", 8)
+                        for idx, h in enumerate(item_headers):
+                            pdf.cell(item_widths[idx], 6, h, border=1, align="C")
+                        pdf.ln(6)
+
+                        pdf.set_font(font_name, "", 8)
+                        details = master.details.all()
+                        for d in details:
+                            if pdf.get_y() > 260:
+                                pdf.add_page()
+                            d_row = [
+                                str(getattr(d, "lotno", "-") or "-"),
+                                str(d.item.item_name if getattr(d, "item", None) else ""),
+                                f"{getattr(d, 'bora', 0):.0f}",
+                                f"{getattr(d, 'bn', 0):.0f}",
+                                f"{getattr(d, 'bo', 0):.0f}",
+                                f"{getattr(d, 'tbwt', 0):.2f}",
+                                f"{getattr(d, 'frkwt', 0):.2f}",
+                                f"{getattr(d, 'qty', 0):.2f}",
+                                f"{getattr(d, 'rate', 0):.2f}",
+                                f"{getattr(d, 'amount', 0):.2f}",
+                            ]
+                            for idx, val in enumerate(d_row):
+                                align = "L" if idx in (0, 1) else "R"
+                                pdf.cell(item_widths[idx], 5, val, border=1, align=align)
+                            pdf.ln(5)
+
+                        # Deductions & Net Block
+                        if pdf.get_y() > 240:
+                            pdf.add_page()
+
+                        ded_lines = [("Gross Commodity Amount", f"{master.totalamt:.2f}")]
+                        if getattr(master, "bora_amt", 0):
+                            ded_lines.append(("Bora Amount (+)", f"{master.bora_amt:.2f}"))
+                        if getattr(master, "batavamt", 0):
+                            ded_lines.append((f"Batav ({master.batavpercent:.2f}%) (-)", f"{master.batavamt:.2f}"))
+                        if getattr(master, "dramt", 0):
+                            sign_str = "(-)" if is_sale else "(+)"
+                            ded_lines.append((f"Dalali ({master.dr:.2f}/Q) {sign_str}", f"{master.dramt:.2f}"))
+                        if getattr(master, "qi", 0):
+                            ded_lines.append(("Per Lot Expenses (-)", f"{master.qi:.2f}"))
+                        if getattr(master, "other", 0):
+                            ded_lines.append((f"Other ({getattr(master, 'other_sign', '-')})", f"{master.other:.2f}"))
+                        if getattr(master, "advance", 0):
+                            ded_lines.append((f"Advance ({getattr(master, 'advance_sign', '-')})", f"{master.advance:.2f}"))
+                        ded_lines.append(("Net Sauda Amount", f"{master.netamt:.2f}"))
+
+                        ded_box_x = pdf.w - 15 - 90
+                        for lbl, v in ded_lines:
+                            pdf.set_x(ded_box_x)
+                            is_net = (lbl == "Net Sauda Amount")
+                            pdf.set_font(font_name, "B" if is_net else "", 8)
+                            pdf.cell(55, 5, lbl, border=0, align="R")
+                            pdf.cell(35, 5, v, border=0, align="R")
+                            pdf.ln(5)
+
+                        pdf.ln(4)
 
                 buf = io.BytesIO()
                 pdf.output(buf)
                 buf.seek(0)
                 resp = HttpResponse(buf.read(), content_type="application/pdf")
-                safe_name = "".join(ch if ord(ch) < 128 else "?" for ch in selected.brokername)[:40]
+                from django.utils.text import slugify
+                safe_name = slugify(selected.brokername) or f"broker_{selected.pk}"
                 resp["Content-Disposition"] = f'inline; filename="broker_statement_{safe_name}.pdf"'
                 return resp
             except Exception as exc:
@@ -4368,36 +7622,56 @@ class BrokerStatementView(TemplateView):
                 "raw_entry_no": n.entry_no,
             })
 
-        # 3) SaleMaster -> debit (using dramt)
+        # 3) SaleMaster -> Dalali (dramt) debited on broker account
         sale_order = _order_field(SaleMaster, 'invdate')
-        sale_qs = SaleMaster.objects.filter(broker=selected).order_by(sale_order)
+        sale_qs = SaleMaster.objects.filter(broker=selected).prefetch_related('details__item').select_related('party', 'firm').order_by(sale_order)
         for s in sale_qs:
             date_val = getattr(s, "invdate", None)
-            amt = Decimal(str(getattr(s, "netamt", 0) or 0))
+            amt = Decimal(str(getattr(s, "dramt", 0) or 0))
             entries.append({
                 "entry_no": f"S-{getattr(s, 'invno', '')}",
                 "date": date_val,
                 "debit": amt,
                 "credit": Decimal("0"),
-                "remark": (getattr(s, "remark", "") or "") + " (Sale)",
+                "remark": (getattr(s, "remark", "") or "") + " (Sale Dalali)",
                 "type": "sale",
                 "raw_entry_no": getattr(s, 'invno', ''),
+                "obj": s,
             })
 
-        # 4) PurchaseMaster -> credit (using dramt)
+        # 4) PurchaseMaster -> Dalali (dramt) credited on broker account
         purchase_order = _order_field(PurchaseMaster, 'invdate')
-        purchase_qs = PurchaseMaster.objects.filter(broker=selected).order_by(purchase_order)
+        purchase_qs = PurchaseMaster.objects.filter(broker=selected).prefetch_related('details__item').select_related('party', 'firm').order_by(purchase_order)
         for p in purchase_qs:
             date_val = getattr(p, "invdate", None)
-            amt = Decimal(str(getattr(p, "netamt", 0) or 0))
+            amt = Decimal(str(getattr(p, "dramt", 0) or 0))
             entries.append({
                 "entry_no": f"P-{getattr(p, 'invno', '')}",
                 "date": date_val,
                 "debit": Decimal("0"),
                 "credit": amt,
-                "remark": (getattr(p, "remark", "") or "") + " (Purchase)",
+                "remark": (getattr(p, "remark", "") or "") + " (Purchase Dalali)",
                 "type": "purchase",
                 "raw_entry_no": getattr(p, 'invno', ''),
+                "obj": p,
+            })
+
+        # 5) MultiDeliverySauda -> Dalali (dramt)
+        md_order = _order_field(MultiDeliverySauda, 'sauda_date')
+        md_qs = MultiDeliverySauda.objects.filter(broker=selected).prefetch_related('deliveries').select_related('party', 'firm', 'item').order_by(md_order)
+        for md in md_qs:
+            date_val = getattr(md, "sauda_date", None)
+            amt = Decimal(str(getattr(md, "dramt", 0) or 0))
+            is_sale = (md.sauda_type == "SALE")
+            entries.append({
+                "entry_no": f"MDS-{md.sauda_no}",
+                "date": date_val,
+                "debit": amt if is_sale else Decimal("0"),
+                "credit": Decimal("0") if is_sale else amt,
+                "remark": (getattr(md, "remark", "") or "") + f" (Multi-Delivery {md.get_sauda_type_display()} Dalali)",
+                "type": "multi_delivery",
+                "raw_entry_no": md.id,
+                "obj": md,
             })
 
         # sort entries: "OPEN" first, then by date (None treated as last if mostly non-OPEN? actually we put OPEN first explicitly)
@@ -4681,15 +7955,15 @@ class AllBrokerBalanceView(TemplateView):
             op_dr = Decimal(getattr(b, "openingdebit", 0) or 0)
             op_cr = Decimal(getattr(b, "openingcredit", 0) or 0)
 
-            sale_before = self._sum(self._org_filter(SaleMaster.objects.filter(broker=b, invdate__lt=start)), "netamt")
-            purch_before = self._sum(self._org_filter(PurchaseMaster.objects.filter(broker=b, invdate__lt=start)), "netamt")
+            sale_before = self._sum(self._org_filter(SaleMaster.objects.filter(broker=b, invdate__lt=start)), "dramt")
+            purch_before = self._sum(self._org_filter(PurchaseMaster.objects.filter(broker=b, invdate__lt=start)), "dramt")
             naame_before = self._sum(NaameEntry.objects.filter(daily_page__in=dp_before, broker=b), "amount")
             jama_before = self._sum(JamaEntry.objects.filter(daily_page__in=dp_before, broker=b), "amount")
 
             opening = (op_dr - op_cr) + (sale_before - purch_before + naame_before - jama_before)
 
-            sale = self._sum(self._org_filter(SaleMaster.objects.filter(broker=b, invdate__range=(start, end))), "netamt")
-            purchase = self._sum(self._org_filter(PurchaseMaster.objects.filter(broker=b, invdate__range=(start, end))), "netamt")
+            sale = self._sum(self._org_filter(SaleMaster.objects.filter(broker=b, invdate__range=(start, end))), "dramt")
+            purchase = self._sum(self._org_filter(PurchaseMaster.objects.filter(broker=b, invdate__range=(start, end))), "dramt")
             naame = self._sum(NaameEntry.objects.filter(daily_page__in=dp_range, broker=b), "amount")
             jama = self._sum(JamaEntry.objects.filter(daily_page__in=dp_range, broker=b), "amount")
 

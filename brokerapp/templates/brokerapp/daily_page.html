@@ -2,27 +2,65 @@
 {% load static %}
 {% block content %}
 <div class="container-fluid p-1 d-flex flex-column" style="max-width:98vw;">
-  <div class="d-flex justify-content-between align-items-center mb-3">
+  <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-3">
 
-    <!-- Left -->
-    <h6 class="mb-0 fw-semibold">Daily Page</h6>
+    <!-- Left: Page Title & Optional Balance Badge -->
+    <div class="d-flex align-items-center gap-3">
+      <h5 class="mb-0 fw-semibold text-primary">Voucher Entry (Khata Entry)</h5>
+      {% if balance_info %}
+      <div class="badge bg-light text-dark border p-2 fs-6">
+        <span>{{ balance_info.entity_name }} Balance:</span>
+        <strong class="{% if balance_info.balance_type == 'Dr' %}text-danger{% else %}text-success{% endif %} ms-1">
+          ₹{{ balance_info.abs_balance|floatformat:2 }} {{ balance_info.balance_type }}
+        </strong>
+      </div>
+      {% endif %}
+    </div>
 
-    <!-- Right -->
-    <div class="d-flex align-items-center gap-2">
+    <!-- Right: Controls Bar -->
+    <div class="d-flex flex-wrap align-items-center gap-2">
 
-      
+      <div class="btn-group btn-group-sm" role="group" aria-label="Entry Mode">
+        <input type="radio" class="btn-check" name="entry_mode" id="mode_date" value="date" {% if mode == 'date' %}checked{% endif %} autocomplete="off">
+        <label class="btn btn-outline-secondary" for="mode_date">Date Wise</label>
 
-      <label class="fw-semibold mb-0">Date:</label>
+        <input type="radio" class="btn-check" name="entry_mode" id="mode_party" value="party" {% if mode == 'party' %}checked{% endif %} autocomplete="off">
+        <label class="btn btn-outline-secondary" for="mode_party">Party Wise</label>
 
+        <input type="radio" class="btn-check" name="entry_mode" id="mode_broker" value="broker" {% if mode == 'broker' %}checked{% endif %} autocomplete="off">
+        <label class="btn btn-outline-secondary" for="mode_broker">Broker Wise</label>
+      </div>
+
+      <!-- Entity Selector: Party container -->
+      <div id="select_party_container" style="{% if mode != 'party' %}display:none;{% endif %}">
+        <select id="entity_party" class="form-select form-select-sm" style="min-width:180px">
+          <option value="">-- Select Party --</option>
+          {% for p in parties %}
+          <option value="{{ p.pk }}" {% if mode == 'party' and entity_id == p.pk %}selected{% endif %}>{{ p.partyname }}</option>
+          {% endfor %}
+        </select>
+      </div>
+
+      <!-- Entity Selector: Broker container -->
+      <div id="select_broker_container" style="{% if mode != 'broker' %}display:none;{% endif %}">
+        <select id="entity_broker" class="form-select form-select-sm" style="min-width:180px">
+          <option value="">-- Select Broker --</option>
+          {% for b in brokers %}
+          <option value="{{ b.pk }}" {% if mode == 'broker' and entity_id == b.pk %}selected{% endif %}>{{ b.brokername }}</option>
+          {% endfor %}
+        </select>
+      </div>
+
+      <label class="fw-semibold mb-0 ms-1">Date:</label>
       <input type="date"
              id="dp_date"
              name="date"
              class="form-control form-control-sm"
-             style="width:170px"
+             style="width:145px"
              value="{{ selected_date|date:'Y-m-d' }}">
 
       <button id="btn_show"
-              class="btn btn-sm btn-outline-primary">
+              class="btn btn-sm btn-outline-primary px-3">
           Show
       </button>
 
@@ -59,15 +97,22 @@
             {% csrf_token %}
             <input type="hidden" id="jama_edit_entry" name="entry_no" value="">
 
+            <!-- Date -->
+            <div class="col-md-2" id="jama_date_col" style="order: 1;">
+              <label class="form-label">Date</label>
+              <input type="date" name="jama_date" id="jama_date" class="form-control form-control-sm"
+                     value="{{ selected_date|date:'Y-m-d' }}">
+            </div>
+
             <!-- Amount -->
-            <div class="col-md-2">
+            <div class="col-md-2" id="jama_amount_col" style="order: 2;">
               <label class="form-label">Amount</label>
-              <input type="text" name="jama_amount" id="jama_amount" class="form-control text-end" inputmode="decimal"
+              <input type="text" name="jama_amount" id="jama_amount" class="form-control form-control-sm text-end" inputmode="decimal"
                 autocomplete="off" placeholder="">
             </div>
 
             <!-- Party -->
-            <div class="col-md-3">
+            <div class="col-md-2" id="jama_party_col" style="order: 3;">
               <label class="form-label">
                 <a href="{% url 'party_create' %}?next=daily" title="Open Party (return to Daily after save)"
                   style="text-decoration:none; color:#0b3d91;">
@@ -75,14 +120,14 @@
                 </a>
               </label>
 
-              <select id="jama_party" class="form-control">
+              <select id="jama_party" class="form-select form-select-sm">
                 <option value="">Select Party</option>
-                {% for p in parties %}<option value="{{ p.partyname }}">{{ p.partyname }}</option>{% endfor %}
+                {% for p in parties %}<option value="{{ p.pk }}">{{ p.partyname }}</option>{% endfor %}
               </select>
             </div>
 
             <!-- Broker -->
-            <div class="col-md-2">
+            <div class="col-md-2" id="jama_broker_col" style="order: 6;">
               <label class="form-label">
                 <a href="{% url 'broker_create' %}?next=daily" title="Open Broker (return to Daily after save)"
                   style="text-decoration:none; color:#0b3d91;">
@@ -90,14 +135,14 @@
                 </a>
               </label>
 
-              <select id="jama_broker" class="form-control">
+              <select id="jama_broker" class="form-select form-select-sm">
                 <option value="">Select Broker</option>
-                {% for b in brokers %}<option value="{{ b.brokername }}">{{ b.brokername }}</option>{% endfor %}
+                {% for b in brokers %}<option value="{{ b.pk }}">{{ b.brokername }}</option>{% endfor %}
               </select>
             </div>
 
             <!-- Firm -->
-            <div class="col-md-2">
+            <div class="col-md-2" id="jama_firm_col" style="order: 4;">
               <label class="form-label">
                 <a href="{% url 'firm' %}?next=daily" title="Open Firm (return to Daily after save)"
                   style="text-decoration:none; color:#0b3d91;">
@@ -105,25 +150,30 @@
                 </a>
               </label>
 
-              <select id="jama_firm" class="form-control">
+              <select id="jama_firm" class="form-select form-select-sm">
                 <option value="">Select Firm</option>
-                {% for f in firms %}<option value="{{ f.pk }}">{{ f.firmname }}</option>{% endfor %}
+                {% for f in firms %}<option value="{{ f.pk }}" {% if "SHYAM AGRO" in f.firmname|upper %}selected{% endif %}>{{ f.firmname }}</option>{% endfor %}
               </select>
             </div>
 
+            <!-- Through -->
+            <div class="col-md-2" id="jama_through_col" style="order: 5;">
+              <label class="form-label">Through</label>
+              <input type="text" name="jama_through" id="jama_through" class="form-control form-control-sm" placeholder="Through">
+            </div>
+
             <!-- Remark -->
-            <div class="col-md-2">
+            <div class="col-md-10" id="jama_remark_col" style="order: 7;">
               <label class="form-label">Remark</label>
-              <input type="text" name="jama_remark" id="jama_remark" class="form-control">
+              <input type="text" name="jama_remark" id="jama_remark" class="form-control form-control-sm" placeholder="Remark">
             </div>
 
             <!-- Icon Add / Cancel (Jama) -->
-            <div class="col-md-1 d-grid text-center">
-              <label class="form-label invisible">Act</label>
-              <button type="button" id="jama_add_btn" class="btn btn-success btn-icon" title="Add entry">
-                <i class="bi bi-plus-lg"></i>
+            <div class="col-md-2 d-flex align-items-center gap-1" id="jama_actions_col" style="order: 8;">
+              <button type="button" id="jama_add_btn" class="btn btn-sm btn-success flex-grow-1" title="Add entry">
+                <i class="bi bi-plus-lg"></i> Add
               </button>
-              <button type="button" id="jama_cancel_btn" class="btn btn-outline-secondary mt-1 d-none btn-icon"
+              <button type="button" id="jama_cancel_btn" class="btn btn-sm btn-outline-secondary d-none"
                 title="Cancel update">
                 <i class="bi bi-x-circle"></i>
               </button>
@@ -134,21 +184,23 @@
             <table class="table table-sm mb-0 table-professional" id="jama_table">
               <thead>
                 <tr>
-
+                  <th style="width:90px">Date</th>
                   <th class="amount-col">Amount</th>
                   <th class="party-col">Party</th>
                   <th class="broker-col">Broker</th>
                   <th class="firm-col">Firm</th>
+                  <th>Through</th>
                   <th class="remark-col">Remark</th>
                   <th style="width:80px">Action</th>
                 </tr>
               </thead>
               <tbody>
                 {% for j in jama_entries %}
-                <tr data-entry="{{ j.entry_no }}">
-
+                <tr data-entry="{{ j.entry_no }}" data-date="{{ j.date|default:'' }}"
+                    data-party-id="{{ j.party_id|default:'' }}" data-broker-id="{{ j.broker_id|default:'' }}"
+                    data-firm-id="{{ j.firm_id|default:'' }}">
+                  <td>{{ j.date|default:'' }}</td>
                   <td class="amount-col text-end">{{ j.amount|floatformat:2 }}</td>
-
                   <td>
                     {% if j.party %}
                     {% if j.party.partyname %}{{ j.party.partyname }}{% else %}{{ j.party }}{% endif %}
@@ -165,7 +217,6 @@
                     {{ j.broker_name|default:'' }}
                     {% endif %}
                   </td>
-
                   <td>
                     {% if j.firm_name %}
                     {{ j.firm_name }}
@@ -175,7 +226,7 @@
                     &mdash;
                     {% endif %}
                   </td>
-
+                  <td>{{ j.through|default:'' }}</td>
                   <td>{{ j.remark|default:'' }}</td>
                   <td>
                     <button class="btn btn-sm btn-primary jama-update-btn me-1" data-entry="{{ j.entry_no }}"
@@ -209,68 +260,80 @@
             {% csrf_token %}
             <input type="hidden" id="naame_edit_entry" name="entry_no" value="">
 
+            <!-- Date -->
+            <div class="col-md-2" id="naame_date_col" style="order: 1;">
+              <label class="form-label">Date</label>
+              <input type="date" name="naame_date" id="naame_date" class="form-control form-control-sm"
+                     value="{{ selected_date|date:'Y-m-d' }}">
+            </div>
+
             <!-- Amount -->
-            <div class="col-md-2">
+            <div class="col-md-2" id="naame_amount_col" style="order: 2;">
               <label class="form-label">Amount</label>
-              <input type="text" name="naame_amount" id="naame_amount" class="form-control text-end" inputmode="decimal"
+              <input type="text" name="naame_amount" id="naame_amount" class="form-control form-control-sm text-end" inputmode="decimal"
                 autocomplete="off" placeholder="">
             </div>
 
             <!-- Party -->
-            <div class="col-md-3">
+            <div class="col-md-2" id="naame_party_col" style="order: 3;">
               <label class="form-label">
                 <a href="{% url 'party_create' %}?next=daily" title="Open Party (return to Daily after save)"
                   style="text-decoration:none; color:#0b3d91;">
                   Party <i class="bi bi-plus-circle"></i>
                 </a>
               </label>
-              <select id="naame_party" class="form-control">
+              <select id="naame_party" class="form-select form-select-sm">
                 <option value="">Select Party</option>
-                {% for p in parties %}<option value="{{ p.partyname }}">{{ p.partyname }}</option>{% endfor %}
+                {% for p in parties %}<option value="{{ p.pk }}">{{ p.partyname }}</option>{% endfor %}
               </select>
             </div>
 
             <!-- Broker -->
-            <div class="col-md-2">
+            <div class="col-md-2" id="naame_broker_col" style="order: 6;">
               <label class="form-label">
                 <a href="{% url 'broker_create' %}?next=daily" title="Open Broker (return to Daily after save)"
                   style="text-decoration:none; color:#0b3d91;">
                   Broker <i class="bi bi-plus-circle"></i>
                 </a>
               </label>
-              <select id="naame_broker" class="form-control">
+              <select id="naame_broker" class="form-select form-select-sm">
                 <option value="">Select Broker</option>
-                {% for b in brokers %}<option value="{{ b.brokername }}">{{ b.brokername }}</option>{% endfor %}
+                {% for b in brokers %}<option value="{{ b.pk }}">{{ b.brokername }}</option>{% endfor %}
               </select>
             </div>
 
             <!-- Firm -->
-            <div class="col-md-2">
+            <div class="col-md-2" id="naame_firm_col" style="order: 4;">
               <label class="form-label">
                 <a href="{% url 'firm' %}?next=daily" title="Open Firm (return to Daily after save)"
                   style="text-decoration:none; color:#0b3d91;">
                   Firm <i class="bi bi-plus-circle"></i>
                 </a>
               </label>
-              <select id="naame_firm" class="form-control">
+              <select id="naame_firm" class="form-select form-select-sm">
                 <option value="">Select Firm</option>
-                {% for f in firms %}<option value="{{ f.pk }}">{{ f.firmname }}</option>{% endfor %}
+                {% for f in firms %}<option value="{{ f.pk }}" {% if "SHYAM AGRO" in f.firmname|upper %}selected{% endif %}>{{ f.firmname }}</option>{% endfor %}
               </select>
             </div>
 
+            <!-- Through -->
+            <div class="col-md-2" id="naame_through_col" style="order: 5;">
+              <label class="form-label">Through</label>
+              <input type="text" name="naame_through" id="naame_through" class="form-control form-control-sm" placeholder="Through">
+            </div>
+
             <!-- Remark -->
-            <div class="col-md-2">
+            <div class="col-md-10" id="naame_remark_col" style="order: 7;">
               <label class="form-label">Remark</label>
-              <input type="text" name="remark" id="naame_remark" class="form-control">
+              <input type="text" name="remark" id="naame_remark" class="form-control form-control-sm" placeholder="Remark">
             </div>
 
             <!-- Icon Add / Cancel (Naame) -->
-            <div class="col-md-1 d-grid text-center">
-              <label class="form-label invisible">Act</label>
-              <button type="button" id="naame_add_btn" class="btn btn-success btn-icon" title="Add entry">
-                <i class="bi bi-plus-lg"></i>
+            <div class="col-md-2 d-flex align-items-center gap-1" id="naame_actions_col" style="order: 8;">
+              <button type="button" id="naame_add_btn" class="btn btn-sm btn-success flex-grow-1" title="Add entry">
+                <i class="bi bi-plus-lg"></i> Add
               </button>
-              <button type="button" id="naame_cancel_btn" class="btn btn-outline-secondary mt-1 d-none btn-icon"
+              <button type="button" id="naame_cancel_btn" class="btn btn-sm btn-outline-secondary d-none"
                 title="Cancel update">
                 <i class="bi bi-x-circle"></i>
               </button>
@@ -281,21 +344,23 @@
             <table class="table table-sm mb-0 table-professional" id="naame_table">
               <thead>
                 <tr>
-
+                  <th style="width:90px">Date</th>
                   <th class="amount-col">Amount</th>
                   <th class="party-col">Party</th>
                   <th class="broker-col">Broker</th>
                   <th class="firm-col">Firm</th>
+                  <th>Through</th>
                   <th class="remark-col">Remark</th>
                   <th style="width:80px">Action</th>
                 </tr>
               </thead>
               <tbody>
                 {% for n in naame_entries %}
-                <tr data-entry="{{ n.entry_no }}">
-
+                <tr data-entry="{{ n.entry_no }}" data-date="{{ n.date|default:'' }}"
+                    data-party-id="{{ n.party_id|default:'' }}" data-broker-id="{{ n.broker_id|default:'' }}"
+                    data-firm-id="{{ n.firm_id|default:'' }}">
+                  <td>{{ n.date|default:'' }}</td>
                   <td class="amount-col text-end">{{ n.amount|floatformat:2 }}</td>
-
                   <td>
                     {% if n.party %}
                     {% if n.party.partyname %}{{ n.party.partyname }}{% else %}{{ n.party }}{% endif %}
@@ -312,7 +377,6 @@
                     {{ n.broker_name|default:'' }}
                     {% endif %}
                   </td>
-
                   <td>
                     {% if n.firm_name %}
                     {{ n.firm_name }}
@@ -322,7 +386,7 @@
                     &mdash;
                     {% endif %}
                   </td>
-
+                  <td>{{ n.through|default:'' }}</td>
                   <td>{{ n.remark|default:'' }}</td>
                   <td>
                     <button class="btn btn-sm btn-primary naame-update-btn me-1" data-entry="{{ n.entry_no }}"
@@ -369,10 +433,117 @@
     const dateInput = document.getElementById('dp_date');
     if (!dateInput.value) dateInput.value = new Date().toISOString().split('T')[0];
 
+    const partySelectTop = document.getElementById('entity_party');
+    const brokerSelectTop = document.getElementById('entity_broker');
+    const partyContainer = document.getElementById('select_party_container');
+    const brokerContainer = document.getElementById('select_broker_container');
+
+    // Helper to get current mode ('date', 'party', or 'broker')
+    function getEntryMode() {
+      const checked = document.querySelector('input[name="entry_mode"]:checked');
+      return checked ? checked.value : 'date';
+    }
+
+    function toggleModeUI() {
+      const mode = getEntryMode();
+      const jamaPartyCol = document.getElementById('jama_party_col');
+      const jamaBrokerCol = document.getElementById('jama_broker_col');
+      const naamePartyCol = document.getElementById('naame_party_col');
+      const naameBrokerCol = document.getElementById('naame_broker_col');
+
+      const jamaParty = document.getElementById('jama_party');
+      const jamaBroker = document.getElementById('jama_broker');
+      const naameParty = document.getElementById('naame_party');
+      const naameBroker = document.getElementById('naame_broker');
+
+      if (mode === 'date') {
+        if (partyContainer) partyContainer.style.display = 'none';
+        if (brokerContainer) brokerContainer.style.display = 'none';
+
+        if (jamaPartyCol) { jamaPartyCol.style.order = '3'; jamaPartyCol.style.display = 'block'; }
+        if (jamaBrokerCol) { jamaBrokerCol.style.order = '6'; jamaBrokerCol.style.display = 'block'; }
+        if (naamePartyCol) { naamePartyCol.style.order = '3'; naamePartyCol.style.display = 'block'; }
+        if (naameBrokerCol) { naameBrokerCol.style.order = '6'; naameBrokerCol.style.display = 'block'; }
+      } else if (mode === 'party') {
+        if (partyContainer) partyContainer.style.display = 'block';
+        if (brokerContainer) brokerContainer.style.display = 'none';
+
+        if (jamaPartyCol) jamaPartyCol.style.order = '3';
+        if (jamaBrokerCol) jamaBrokerCol.style.order = '6';
+        if (naamePartyCol) naamePartyCol.style.order = '3';
+        if (naameBrokerCol) naameBrokerCol.style.order = '6';
+
+        const partyVal = partySelectTop ? partySelectTop.value : '';
+        if (partyVal) {
+          if (jamaPartyCol) jamaPartyCol.style.display = 'none';
+          if (naamePartyCol) naamePartyCol.style.display = 'none';
+          if (jamaBrokerCol) jamaBrokerCol.style.display = 'block';
+          if (naameBrokerCol) naameBrokerCol.style.display = 'block';
+
+          if (jamaParty && !document.getElementById('jama_edit_entry').value) jamaParty.value = partyVal;
+          if (naameParty && !document.getElementById('naame_edit_entry').value) naameParty.value = partyVal;
+        } else {
+          if (jamaPartyCol) jamaPartyCol.style.display = 'block';
+          if (naamePartyCol) naamePartyCol.style.display = 'block';
+          if (jamaBrokerCol) jamaBrokerCol.style.display = 'block';
+          if (naameBrokerCol) naameBrokerCol.style.display = 'block';
+        }
+      } else if (mode === 'broker') {
+        if (partyContainer) partyContainer.style.display = 'none';
+        if (brokerContainer) brokerContainer.style.display = 'block';
+
+        if (jamaPartyCol) jamaPartyCol.style.order = '6';
+        if (jamaBrokerCol) jamaBrokerCol.style.order = '3';
+        if (naamePartyCol) naamePartyCol.style.order = '6';
+        if (naameBrokerCol) naameBrokerCol.style.order = '3';
+
+        const brokerVal = brokerSelectTop ? brokerSelectTop.value : '';
+        if (brokerVal) {
+          if (jamaBrokerCol) jamaBrokerCol.style.display = 'none';
+          if (naameBrokerCol) naameBrokerCol.style.display = 'none';
+          if (jamaPartyCol) jamaPartyCol.style.display = 'block';
+          if (naamePartyCol) naamePartyCol.style.display = 'block';
+
+          if (jamaBroker && !document.getElementById('jama_edit_entry').value) jamaBroker.value = brokerVal;
+          if (naameBroker && !document.getElementById('naame_edit_entry').value) naameBroker.value = brokerVal;
+        } else {
+          if (jamaPartyCol) jamaPartyCol.style.display = 'block';
+          if (naamePartyCol) naamePartyCol.style.display = 'block';
+          if (jamaBrokerCol) jamaBrokerCol.style.display = 'block';
+          if (naameBrokerCol) naameBrokerCol.style.display = 'block';
+        }
+      }
+    }
+
+    document.querySelectorAll('input[name="entry_mode"]').forEach(r => {
+      r.addEventListener('change', toggleModeUI);
+    });
+    if (partySelectTop) {
+      partySelectTop.addEventListener('change', toggleModeUI);
+    }
+    if (brokerSelectTop) {
+      brokerSelectTop.addEventListener('change', toggleModeUI);
+    }
+    toggleModeUI();
+
     document.getElementById('btn_show').addEventListener('click', function () {
+      const mode = getEntryMode();
+      let entityId = '';
+      if (mode === 'party') {
+        entityId = partySelectTop ? partySelectTop.value : '';
+      } else if (mode === 'broker') {
+        entityId = brokerSelectTop ? brokerSelectTop.value : '';
+      }
       const d = dateInput.value;
-      if (!d) return alert('Please select a date.');
-      window.location.href = window.location.pathname + '?date=' + encodeURIComponent(d);
+
+      let targetUrl = window.location.pathname + '?mode=' + encodeURIComponent(mode);
+      if (entityId) {
+        targetUrl += '&entity_id=' + encodeURIComponent(entityId);
+      }
+      if (d) {
+        targetUrl += '&date=' + encodeURIComponent(d);
+      }
+      window.location.href = targetUrl;
     });
 
     const csrftoken = document.querySelector('[name=csrfmiddlewaretoken]') ?
@@ -396,20 +567,68 @@
       document.getElementById('diff_display').textContent = formatNum(j - n);
     }
 
-    const ICON_PLUS = '<i class="bi bi-plus-lg"></i>';
-    const ICON_SAVE = '<i class="bi bi-save"></i>';
+    function resetJamaFields() {
+      document.getElementById('jama_amount').value = ''; 
+      document.getElementById('jama_through').value = '';
+      document.getElementById('jama_remark').value = ''; 
+      // Reset firm to default SHYAM AGRO if available
+      const jf = document.getElementById('jama_firm');
+      if (jf) {
+        let matched = false;
+        Array.from(jf.options).forEach(opt => {
+          if (opt.text.toUpperCase().includes('SHYAM AGRO')) { opt.selected = true; matched = true; }
+        });
+        if (!matched) jf.value = '';
+      }
+      const mode = getEntryMode();
+      if (mode === 'party' && partySelectTop && partySelectTop.value) {
+        document.getElementById('jama_party').value = partySelectTop.value;
+        document.getElementById('jama_broker').value = '';
+      } else if (mode === 'broker' && brokerSelectTop && brokerSelectTop.value) {
+        document.getElementById('jama_broker').value = brokerSelectTop.value;
+        document.getElementById('jama_party').value = '';
+      } else {
+        document.getElementById('jama_party').value = '';
+        document.getElementById('jama_broker').value = '';
+      }
+    }
+
+    function resetNaameFields() {
+      document.getElementById('naame_amount').value = ''; 
+      document.getElementById('naame_through').value = '';
+      document.getElementById('naame_remark').value = ''; 
+      // Reset firm to default SHYAM AGRO if available
+      const nf = document.getElementById('naame_firm');
+      if (nf) {
+        let matched = false;
+        Array.from(nf.options).forEach(opt => {
+          if (opt.text.toUpperCase().includes('SHYAM AGRO')) { opt.selected = true; matched = true; }
+        });
+        if (!matched) nf.value = '';
+      }
+      const mode = getEntryMode();
+      if (mode === 'party' && partySelectTop && partySelectTop.value) {
+        document.getElementById('naame_party').value = partySelectTop.value;
+        document.getElementById('naame_broker').value = '';
+      } else if (mode === 'broker' && brokerSelectTop && brokerSelectTop.value) {
+        document.getElementById('naame_broker').value = brokerSelectTop.value;
+        document.getElementById('naame_party').value = '';
+      } else {
+        document.getElementById('naame_party').value = '';
+        document.getElementById('naame_broker').value = '';
+      }
+    }
+    const ICON_PLUS = '<i class="bi bi-plus-lg"></i> Add';
+    const ICON_SAVE = '<i class="bi bi-save"></i> Save';
     const ICON_PENCIL = '<i class="bi bi-pencil"></i>';
     const ICON_TRASH = '<i class="bi bi-trash"></i>';
-    const ICON_CANCEL = '<i class="bi bi-x-circle"></i>';
 
-    // helper to set add button into "Add" icon
     function setAddMode(btnId, cancelBtnId) {
       const btn = document.getElementById(btnId);
       const cancel = document.getElementById(cancelBtnId);
       if (btn) btn.innerHTML = ICON_PLUS;
       if (cancel) cancel.classList.add('d-none');
     }
-    // helper to set add button into "Update" icon
     function setUpdateMode(btnId, cancelBtnId) {
       const btn = document.getElementById(btnId);
       const cancel = document.getElementById(cancelBtnId);
@@ -417,188 +636,266 @@
       if (cancel) cancel.classList.remove('d-none');
     }
 
-    // initialize buttons to Add icon
     setAddMode('jama_add_btn', 'jama_cancel_btn');
     setAddMode('naame_add_btn', 'naame_cancel_btn');
 
     // Jama Add / Update
     document.getElementById('jama_add_btn').addEventListener('click', () => {
-      const d = dateInput.value,
-        p = document.getElementById('jama_party').value,
-        b = document.getElementById('jama_broker').value,
+      const d = (document.getElementById('jama_date').value || dateInput.value || '').trim(),
         f = document.getElementById('jama_firm').value,
-        a = document.getElementById('jama_amount').value,
+        th = document.getElementById('jama_through').value.trim(),
+        a = document.getElementById('jama_amount').value.trim(),
         r = document.getElementById('jama_remark').value.trim();
-      if (!d || !p || !a) return alert('Please fill Party and Amount for Jama');
+
+      const mode = getEntryMode();
+      let p = (document.getElementById('jama_party') ? document.getElementById('jama_party').value : '').trim();
+      let b = (document.getElementById('jama_broker') ? document.getElementById('jama_broker').value : '').trim();
+
+      // In entity-centric mode, fallback to top selector if left empty
+      if (!p && mode === 'party' && partySelectTop && partySelectTop.value) {
+        p = partySelectTop.value.trim();
+      }
+      if (!b && mode === 'broker' && brokerSelectTop && brokerSelectTop.value) {
+        b = brokerSelectTop.value.trim();
+      }
+
+      if (!d || !a) return alert('Please enter Date and Amount for Jama');
+      if (mode === 'party' && !p) return alert('Please select Party for Jama');
+      if (mode === 'broker' && !b) return alert('Please select Broker for Jama');
+      if (mode !== 'party' && mode !== 'broker' && !p && !b) return alert('Please select either Party or Broker for Jama');
+
       const editEntry = document.getElementById('jama_edit_entry').value;
       if (editEntry) {
-        // ---- UPDATED robust Update branch for Jama ----
         fetch('{% url "daily_page_jama_update" %}', {
           method: 'POST',
           headers: { 'X-CSRFToken': csrftoken, 'Content-Type': 'application/x-www-form-urlencoded' },
-          body: new URLSearchParams({ entry_no: editEntry, date: d, party: p, broker: b, firm: f, amount: a, remark: r })
+          body: new URLSearchParams({ entry_no: editEntry, date: d, party: p, broker: b, firm: f, through: th, amount: a, remark: r })
         })
-          .then(async r => {
-            const text = await r.text();
+          .then(async res => {
+            const text = await res.text();
             let data = {};
-            try { data = text ? JSON.parse(text) : {}; } catch (e) { /* ignore parse error */ }
-            if (!r.ok) {
-              const msg = (data && (data.error || data.detail)) ? (data.error || data.detail) : (text || r.statusText);
-              throw new Error(msg);
+            try { data = text ? JSON.parse(text) : {}; } catch (e) { }
+            if (!res.ok) {
+              const msg = (data && (data.error || data.detail)) ? (data.error || data.detail) : (text || res.statusText);
+              const errObj = new Error(msg);
+              errObj.data = data;
+              throw errObj;
             }
-            if (data && data.error) throw new Error(data.error);
+            if (data && data.error) {
+              const errObj = new Error(data.error);
+              errObj.data = data;
+              throw errObj;
+            }
             return data;
           })
           .then(data => {
             const e = data.entry;
             const tr = document.querySelector(`#jama_table tr[data-entry="${e.entry_no}"]`);
             if (tr) {
-              tr.querySelector('td.amount-col').textContent =
-                parseFloat(e.amount || 0).toFixed(2);
-
-              tr.querySelector('td:nth-child(2)').textContent = e.party_name || '';
-              tr.querySelector('td:nth-child(3)').textContent =
-                e.broker_name || document.getElementById('jama_broker').value || '';
-              tr.querySelector('td:nth-child(4)').textContent = e.firm_name || '';
-              tr.querySelector('td:nth-child(5)').textContent = e.remark || '';
+              tr.dataset.date = e.date || d;
+              tr.children[0].textContent = e.date || d;
+              tr.children[1].textContent = parseFloat(e.amount || 0).toFixed(2);
+              tr.children[2].textContent = e.party_name || '';
+              tr.children[3].textContent = e.broker_name || '';
+              tr.children[4].textContent = e.firm_name || '';
+              tr.children[5].textContent = e.through || '';
+              tr.children[6].textContent = e.remark || '';
             }
 
-            // reset form / UI to Add mode
             document.getElementById('jama_edit_entry').value = '';
             setAddMode('jama_add_btn', 'jama_cancel_btn');
-            document.getElementById('jama_amount').value = ''; 
-            
-            document.getElementById('jama_remark').value = ''; 
-            document.getElementById('jama_firm').value = '';
-            document.getElementById('jama_broker').value = '';
-            document.getElementById('jama_party').value = '';
+            resetJamaFields();
             updateTotals();
           })
           .catch(err => {
             alert('Failed to update Jama: ' + (err && err.message ? err.message : err));
           });
-        return;
-        // ---- end Jama update branch ----
       } else {
         // Add mode
         fetch('{% url "daily_page_jama_add" %}', {
           method: 'POST',
           headers: { 'X-CSRFToken': csrftoken, 'Content-Type': 'application/x-www-form-urlencoded' },
-          body: new URLSearchParams({ date: d, party: p, broker: b, firm: f, amount: a, remark: r })
+          body: new URLSearchParams({ date: d, party: p, broker: b, firm: f, through: th, amount: a, remark: r })
         })
-          .then(r => r.json())
+          .then(async res => {
+            const text = await res.text();
+            let data = {};
+            try { data = text ? JSON.parse(text) : {}; } catch (e) { }
+            if (!res.ok) {
+              const msg = (data && (data.error || data.detail)) ? (data.error || data.detail) : (text || res.statusText);
+              const errObj = new Error(msg);
+              errObj.data = data;
+              throw errObj;
+            }
+            if (data && data.error) {
+              const errObj = new Error(data.error);
+              errObj.data = data;
+              throw errObj;
+            }
+            return data;
+          })
           .then(data => {
-            if (data.error) { alert(data.error); return; }
             const e = data.entry, t = document.querySelector('#jama_table tbody'), tr = document.createElement('tr');
             tr.dataset.entry = e.entry_no;
+            tr.dataset.date = e.date || d;
             tr.innerHTML =
-              // Removed manual entry_no col to match header
+              '<td>' + (e.date || d) + '</td>' +
               '<td class="amount-col text-end">' + (parseFloat(e.amount || 0).toFixed(2)) + '</td>' +
               '<td>' + (e.party_name || '') + '</td>' +
               '<td>' + (e.broker_name || '') + '</td>' +
               '<td>' + (e.firm_name || '') + '</td>' +
+              '<td>' + (e.through || '') + '</td>' +
               '<td>' + (e.remark ? String(e.remark) : '') + '</td>' +
               '<td>' +
               '<button class="btn btn-sm btn-primary jama-update-btn me-1" data-entry="' + e.entry_no + '" title="Edit">' + ICON_PENCIL + '</button>' +
               '<button class="btn btn-sm btn-danger jama-remove-btn" data-entry="' + e.entry_no + '" title="Delete">' + ICON_TRASH + '</button>' +
               '</td>';
             t.appendChild(tr); updateTotals();
-            document.getElementById('jama_amount').value = ''; 
-            document.getElementById('jama_remark').value = ''; 
-            document.getElementById('jama_firm').value = '';
-            document.getElementById('jama_party').value = '';
-            document.getElementById('jama_broker').value = '';
-          }).catch(() => alert('Failed to add Jama'));
+            resetJamaFields();
+          }).catch(err => {
+            if (err && err.data && err.data.is_duplicate && err.data.existing_entry_no) {
+              alert(err.message);
+              const existingBtn = document.querySelector(`.jama-update-btn[data-entry="${err.data.existing_entry_no}"]`);
+              if (existingBtn) {
+                existingBtn.click();
+                const amtInput = document.getElementById('jama_amount');
+                if (amtInput) { amtInput.focus(); amtInput.select(); }
+                existingBtn.closest('tr')?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+              }
+              return;
+            }
+            alert('Failed to add Jama: ' + (err && err.message ? err.message : err));
+          });
       }
     });
 
     // Naame Add / Update
     document.getElementById('naame_add_btn').addEventListener('click', () => {
-      const d = dateInput.value,
-        p = document.getElementById('naame_party').value,
-        b = document.getElementById('naame_broker').value,
+      const d = (document.getElementById('naame_date').value || dateInput.value || '').trim(),
         f = document.getElementById('naame_firm').value,
-        a = document.getElementById('naame_amount').value,
+        th = document.getElementById('naame_through').value.trim(),
+        a = document.getElementById('naame_amount').value.trim(),
         r = document.getElementById('naame_remark').value.trim();
-      if (!d || !p || !a) return alert('Please fill Party and Amount for Naame');
+
+      const mode = getEntryMode();
+      let p = (document.getElementById('naame_party') ? document.getElementById('naame_party').value : '').trim();
+      let b = (document.getElementById('naame_broker') ? document.getElementById('naame_broker').value : '').trim();
+
+      if (!p && mode === 'party' && partySelectTop && partySelectTop.value) {
+        p = partySelectTop.value.trim();
+      }
+      if (!b && mode === 'broker' && brokerSelectTop && brokerSelectTop.value) {
+        b = brokerSelectTop.value.trim();
+      }
+
+      if (!d || !a) return alert('Please enter Date and Amount for Naame');
+      if (mode === 'party' && !p) return alert('Please select Party for Naame');
+      if (mode === 'broker' && !b) return alert('Please select Broker for Naame');
+      if (mode !== 'party' && mode !== 'broker' && !p && !b) return alert('Please select either Party or Broker for Naame');
+
       const editEntry = document.getElementById('naame_edit_entry').value;
       if (editEntry) {
-        // ---- UPDATED robust Update branch for Naame ----
         fetch('{% url "daily_page_naame_update" %}', {
           method: 'POST',
           headers: { 'X-CSRFToken': csrftoken, 'Content-Type': 'application/x-www-form-urlencoded' },
-          body: new URLSearchParams({ entry_no: editEntry, date: d, party: p, broker: b, firm: f, amount: a, remark: r })
+          body: new URLSearchParams({ entry_no: editEntry, date: d, party: p, broker: b, firm: f, through: th, amount: a, remark: r })
         })
-          .then(async r => {
-            const text = await r.text();
+          .then(async res => {
+            const text = await res.text();
             let data = {};
-            try { data = text ? JSON.parse(text) : {}; } catch (e) { /* ignore parse error */ }
-            if (!r.ok) {
-              const msg = (data && (data.error || data.detail)) ? (data.error || data.detail) : (text || r.statusText);
-              throw new Error(msg);
+            try { data = text ? JSON.parse(text) : {}; } catch (e) { }
+            if (!res.ok) {
+              const msg = (data && (data.error || data.detail)) ? (data.error || data.detail) : (text || res.statusText);
+              const errObj = new Error(msg);
+              errObj.data = data;
+              throw errObj;
             }
-            if (data && data.error) throw new Error(data.error);
+            if (data && data.error) {
+              const errObj = new Error(data.error);
+              errObj.data = data;
+              throw errObj;
+            }
             return data;
           })
           .then(data => {
             const e = data.entry;
             const tr = document.querySelector(`#naame_table tr[data-entry="${e.entry_no}"]`);
             if (tr) {
-              tr.querySelector('td.amount-col').textContent =
-                parseFloat(e.amount || 0).toFixed(2);
-
-              tr.querySelector('td:nth-child(2)').textContent = e.party_name || '';
-              tr.querySelector('td:nth-child(3)').textContent =
-                e.broker_name || document.getElementById('naame_broker').value || '';
-              tr.querySelector('td:nth-child(4)').textContent = e.firm_name || '';
-              tr.querySelector('td:nth-child(5)').textContent = e.remark || '';
+              tr.dataset.date = e.date || d;
+              tr.children[0].textContent = e.date || d;
+              tr.children[1].textContent = parseFloat(e.amount || 0).toFixed(2);
+              tr.children[2].textContent = e.party_name || '';
+              tr.children[3].textContent = e.broker_name || '';
+              tr.children[4].textContent = e.firm_name || '';
+              tr.children[5].textContent = e.through || '';
+              tr.children[6].textContent = e.remark || '';
             }
 
-            // reset to Add mode
             document.getElementById('naame_edit_entry').value = '';
             setAddMode('naame_add_btn', 'naame_cancel_btn');
-            document.getElementById('naame_amount').value = '';
-           document.getElementById('naame_remark').value = '';
-            document.getElementById('naame_firm').value = '';
-            document.getElementById('naame_broker').value = '';
-            document.getElementById('naame_party').value = '';
+            resetNaameFields();
             updateTotals();
           })
           .catch(err => {
             alert('Failed to update Naame: ' + (err && err.message ? err.message : err));
           });
-        return;
-        // ---- end Naame update branch ----
       } else {
         // Add mode
         fetch('{% url "daily_page_naame_add" %}', {
           method: 'POST',
           headers: { 'X-CSRFToken': csrftoken, 'Content-Type': 'application/x-www-form-urlencoded' },
-          body: new URLSearchParams({ date: d, party: p, broker: b, firm: f, amount: a, remark: r })
+          body: new URLSearchParams({ date: d, party: p, broker: b, firm: f, through: th, amount: a, remark: r })
         })
-          .then(r => r.json())
+          .then(async res => {
+            const text = await res.text();
+            let data = {};
+            try { data = text ? JSON.parse(text) : {}; } catch (e) { }
+            if (!res.ok) {
+              const msg = (data && (data.error || data.detail)) ? (data.error || data.detail) : (text || res.statusText);
+              const errObj = new Error(msg);
+              errObj.data = data;
+              throw errObj;
+            }
+            if (data && data.error) {
+              const errObj = new Error(data.error);
+              errObj.data = data;
+              throw errObj;
+            }
+            return data;
+          })
           .then(data => {
-            if (data.error) { alert(data.error); return; }
             const e = data.entry, t = document.querySelector('#naame_table tbody'), tr = document.createElement('tr');
             tr.dataset.entry = e.entry_no;
+            tr.dataset.date = e.date || d;
             tr.innerHTML =
-              // Removed manual entry_no col to match header
+              '<td>' + (e.date || d) + '</td>' +
               '<td class="amount-col text-end">' + (parseFloat(e.amount || 0).toFixed(2)) + '</td>' +
               '<td>' + (e.party_name || '') + '</td>' +
               '<td>' + (e.broker_name || '') + '</td>' +
               '<td>' + (e.firm_name || '') + '</td>' +
+              '<td>' + (e.through || '') + '</td>' +
               '<td>' + (e.remark ? String(e.remark) : '') + '</td>' +
               '<td>' +
               '<button class="btn btn-sm btn-primary naame-update-btn me-1" data-entry="' + e.entry_no + '" title="Edit">' + ICON_PENCIL + '</button>' +
               '<button class="btn btn-sm btn-danger naame-remove-btn" data-entry="' + e.entry_no + '" title="Delete">' + ICON_TRASH + '</button>' +
               '</td>';
             t.appendChild(tr); updateTotals();
-            document.getElementById('naame_amount').value = ''; 
-            document.getElementById('naame_remark').value = ''; 
-            document.getElementById('naame_firm').value = '';
-            document.getElementById('naame_party').value = '';
-            document.getElementById('naame_broker').value = '';
-          }).catch(() => alert('Failed to add Naame'));
+            resetNaameFields();
+          })
+          .catch(err => {
+            if (err && err.data && err.data.is_duplicate && err.data.existing_entry_no) {
+              alert(err.message);
+              const existingBtn = document.querySelector(`.naame-update-btn[data-entry="${err.data.existing_entry_no}"]`);
+              if (existingBtn) {
+                existingBtn.click();
+                const amtInput = document.getElementById('naame_amount');
+                if (amtInput) { amtInput.focus(); amtInput.select(); }
+                existingBtn.closest('tr')?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+              }
+              return;
+            }
+            alert('Failed to add Naame: ' + (err && err.message ? err.message : err));
+          });
       }
     });
 
@@ -609,14 +906,17 @@
         const id = jamaUpdateBtn.dataset.entry;
         const tr = document.querySelector(`#jama_table tr[data-entry="${id}"]`);
         if (!tr) return;
-        // populate form fields from row cells
         document.getElementById('jama_edit_entry').value = id;
-        document.getElementById('jama_amount').value = (tr.children[0].textContent || '').replace(/,/g, '').trim();
-        document.getElementById('jama_party').value = tr.children[1].textContent.trim() || '';
-        document.getElementById('jama_broker').value = tr.children[2].textContent.trim() || '';
-        const firmTextJ = tr.children[3].textContent.trim();
+        document.getElementById('jama_date').value = tr.dataset.date || tr.children[0].textContent.trim();
+        document.getElementById('jama_amount').value = (tr.children[1].textContent || '').replace(/,/g, '').trim();
+        const partyVal = tr.dataset.partyId || tr.children[2].textContent.trim() || '';
+        const brokerVal = tr.dataset.brokerId || tr.children[3].textContent.trim() || '';
+        document.getElementById('jama_party').value = partyVal;
+        document.getElementById('jama_broker').value = brokerVal;
+        const firmTextJ = tr.children[4].textContent.trim();
         Array.from(document.getElementById('jama_firm').options).forEach(opt => { opt.selected = (opt.text === firmTextJ); });
-        document.getElementById('jama_remark').value = tr.children[4].textContent.trim() || '';
+        document.getElementById('jama_through').value = tr.children[5].textContent.trim() || '';
+        document.getElementById('jama_remark').value = tr.children[6].textContent.trim() || '';
         setUpdateMode('jama_add_btn', 'jama_cancel_btn');
         return;
       }
@@ -627,12 +927,16 @@
         const tr = document.querySelector(`#naame_table tr[data-entry="${id}"]`);
         if (!tr) return;
         document.getElementById('naame_edit_entry').value = id;
-        document.getElementById('naame_amount').value = (tr.children[0].textContent || '').replace(/,/g, '').trim();
-        document.getElementById('naame_party').value = tr.children[1].textContent.trim() || '';
-        document.getElementById('naame_broker').value = tr.children[2].textContent.trim() || '';
-        const firmTextN = tr.children[3].textContent.trim();
+        document.getElementById('naame_date').value = tr.dataset.date || tr.children[0].textContent.trim();
+        document.getElementById('naame_amount').value = (tr.children[1].textContent || '').replace(/,/g, '').trim();
+        const partyVal = tr.dataset.partyId || tr.children[2].textContent.trim() || '';
+        const brokerVal = tr.dataset.brokerId || tr.children[3].textContent.trim() || '';
+        document.getElementById('naame_party').value = partyVal;
+        document.getElementById('naame_broker').value = brokerVal;
+        const firmTextN = tr.children[4].textContent.trim();
         Array.from(document.getElementById('naame_firm').options).forEach(opt => { opt.selected = (opt.text === firmTextN); });
-        document.getElementById('naame_remark').value = tr.children[4].textContent.trim() || '';
+        document.getElementById('naame_through').value = tr.children[5].textContent.trim() || '';
+        document.getElementById('naame_remark').value = tr.children[6].textContent.trim() || '';
         setUpdateMode('naame_add_btn', 'naame_cancel_btn');
         return;
       }
@@ -658,25 +962,27 @@
     document.getElementById('jama_cancel_btn').addEventListener('click', () => {
       document.getElementById('jama_edit_entry').value = '';
       setAddMode('jama_add_btn', 'jama_cancel_btn');
-      document.getElementById('jama_amount').value = '';
-      document.getElementById('jama_party').value = '';
-      document.getElementById('jama_broker').value = '';
-      document.getElementById('jama_remark').value = '';
-      document.getElementById('jama_firm').value = '';
+      resetJamaFields();
     });
     document.getElementById('naame_cancel_btn').addEventListener('click', () => {
       document.getElementById('naame_edit_entry').value = '';
       setAddMode('naame_add_btn', 'naame_cancel_btn');
-      document.getElementById('naame_amount').value = '';
-      document.getElementById('naame_remark').value = '';
-      document.getElementById('naame_firm').value = '';
-      document.getElementById('naame_party').value = '';
-      document.getElementById('naame_broker').value = '';
+      resetNaameFields();
     });
 
     document.getElementById('btn_pdf').addEventListener('click', () => {
-      const d = dateInput.value; if (!d) return alert('Select a date first');
-      window.location.href = `{% url 'daily_page_pdf' %}?date=${d}`;
+      const mode = getEntryMode();
+      let entityId = '';
+      if (mode === 'party') {
+        entityId = partySelectTop ? partySelectTop.value : '';
+      } else if (mode === 'broker') {
+        entityId = brokerSelectTop ? brokerSelectTop.value : '';
+      }
+      const d = dateInput.value;
+      let pdfUrl = `{% url 'daily_page_pdf' %}?mode=${encodeURIComponent(mode)}`;
+      if (entityId) pdfUrl += `&entity_id=${encodeURIComponent(entityId)}`;
+      if (d) pdfUrl += `&date=${encodeURIComponent(d)}`;
+      window.location.href = pdfUrl;
     });
 
     updateTotals();
@@ -697,7 +1003,6 @@
             inputEl.focus();
             inputEl.select();
           }
-          // Scroll the row into view smoothly
           btn.closest('tr')?.scrollIntoView({ behavior: 'smooth', block: 'center' });
         }
       }, 100);
