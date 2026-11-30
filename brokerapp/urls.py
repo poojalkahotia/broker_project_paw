@@ -94,6 +94,11 @@ urlpatterns = [
     path('multi-delivery/<int:pk>/edit/', views.multi_delivery_edit, name='multi_delivery_edit'),
     path('multi-delivery/<int:pk>/pdf/', views.multi_delivery_pdf, name='multi_delivery_pdf'),
     path('multi-delivery/<int:pk>/delete/', views.multi_delivery_delete, name='multi_delivery_delete'),
+
+    # Firm Business Summary & Dashboard
+    path('report/firm-summary/', views.firm_business_summary, name='firm_business_summary'),
+    path('report/firm-summary/pdf/', views.firm_business_summary_pdf, name='firm_business_summary_pdf'),
+    path('report/firm-summary/excel/', views.firm_business_summary_excel, name='firm_business_summary_excel'),
 ]
 
 

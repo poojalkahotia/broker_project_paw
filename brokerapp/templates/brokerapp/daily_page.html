@@ -152,7 +152,7 @@
 
               <select id="jama_firm" class="form-select form-select-sm">
                 <option value="">Select Firm</option>
-                {% for f in firms %}<option value="{{ f.pk }}" {% if "SHYAM AGRO" in f.firmname|upper %}selected{% endif %}>{{ f.firmname }}</option>{% endfor %}
+                {% for f in firms %}<option value="{{ f.pk }}">{{ f.firmname }}</option>{% endfor %}
               </select>
             </div>
 
@@ -312,7 +312,7 @@
               </label>
               <select id="naame_firm" class="form-select form-select-sm">
                 <option value="">Select Firm</option>
-                {% for f in firms %}<option value="{{ f.pk }}" {% if "SHYAM AGRO" in f.firmname|upper %}selected{% endif %}>{{ f.firmname }}</option>{% endfor %}
+                {% for f in firms %}<option value="{{ f.pk }}">{{ f.firmname }}</option>{% endfor %}
               </select>
             </div>
 
@@ -571,15 +571,8 @@
       document.getElementById('jama_amount').value = ''; 
       document.getElementById('jama_through').value = '';
       document.getElementById('jama_remark').value = ''; 
-      // Reset firm to default SHYAM AGRO if available
       const jf = document.getElementById('jama_firm');
-      if (jf) {
-        let matched = false;
-        Array.from(jf.options).forEach(opt => {
-          if (opt.text.toUpperCase().includes('SHYAM AGRO')) { opt.selected = true; matched = true; }
-        });
-        if (!matched) jf.value = '';
-      }
+      if (jf) jf.value = '';
       const mode = getEntryMode();
       if (mode === 'party' && partySelectTop && partySelectTop.value) {
         document.getElementById('jama_party').value = partySelectTop.value;
@@ -597,15 +590,8 @@
       document.getElementById('naame_amount').value = ''; 
       document.getElementById('naame_through').value = '';
       document.getElementById('naame_remark').value = ''; 
-      // Reset firm to default SHYAM AGRO if available
       const nf = document.getElementById('naame_firm');
-      if (nf) {
-        let matched = false;
-        Array.from(nf.options).forEach(opt => {
-          if (opt.text.toUpperCase().includes('SHYAM AGRO')) { opt.selected = true; matched = true; }
-        });
-        if (!matched) nf.value = '';
-      }
+      if (nf) nf.value = '';
       const mode = getEntryMode();
       if (mode === 'party' && partySelectTop && partySelectTop.value) {
         document.getElementById('naame_party').value = partySelectTop.value;

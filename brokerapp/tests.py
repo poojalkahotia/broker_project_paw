@@ -258,7 +258,7 @@ class DalaliAndBoraCalculationTests(TestCase):
         self.assertEqual(resp.status_code, 200)
         self.assertContains(resp, "Voucher Entry (Khata Entry)")
 
-        # 2. Test POST daily_page_jama_add
+        # 2. Test POST daily_page_jama_add (and test multiple entries for same party/date)
         resp_add_jama = self.client.post("/daily-page/jama/add/", {
             "date": today_str,
             "party": self.party.pk,
@@ -271,6 +271,17 @@ class DalaliAndBoraCalculationTests(TestCase):
         self.assertTrue(jama_data.get("success"))
         jama_entry_no = jama_data["entry"]["entry_no"]
         self.assertEqual(jama_data["entry"]["date"], today_str)
+
+        # Allow multiple entries for same party on same date
+        resp_add_jama_dup = self.client.post("/daily-page/jama/add/", {
+            "date": today_str,
+            "party": self.party.pk,
+            "amount": "1500.00",
+            "through": "Cheque",
+            "remark": "Second payment received",
+        })
+        self.assertEqual(resp_add_jama_dup.status_code, 200)
+        self.assertTrue(resp_add_jama_dup.json().get("success"))
 
         # 3. Test POST daily_page_naame_add
         resp_add_naame = self.client.post("/daily-page/naame/add/", {
@@ -289,7 +300,7 @@ class DalaliAndBoraCalculationTests(TestCase):
         resp_show = self.client.get(f"/daily-page/show/?mode=party&entity_id={self.party.pk}")
         self.assertEqual(resp_show.status_code, 200)
         show_data = resp_show.json()
-        self.assertEqual(len(show_data.get("jama", [])), 1)
+        self.assertEqual(len(show_data.get("jama", [])), 2)
 
         # 5. Test daily_page_jama_update
         resp_update = self.client.post("/daily-page/jama/update/", {
@@ -579,4 +590,111 @@ class DalaliAndBoraCalculationTests(TestCase):
         entries = resp_bstmt.context.get("entries", [])
         md_entries = [e for e in entries if "MDS-" in str(e.get("entry_no", ""))]
         self.assertTrue(len(md_entries) > 0)
+
+    def test_firm_business_summary_views_and_exports(self):
+        """
+        Verify firm_business_summary dashboard, PDF export, Excel export, and access control.
+        """
+        from .models import DailyPage, JamaEntry, NaameEntry
+
+        # 1. Unauthenticated request should redirect to login
+        anon_client = Client()
+        resp_unauth = anon_client.get("/report/firm-summary/")
+        self.assertEqual(resp_unauth.status_code, 302)
+        self.assertIn("/login/", resp_unauth.url)
+
+        # 2. Create sample data for test firm
+        sale = SaleMaster.objects.create(
+            invno=9901,
+            serial_no="SN-9901",
+            org=self.org,
+            invdate=date.today(),
+            party=self.party,
+            broker=self.broker,
+            firm=self.firm,
+            totalamt=Decimal("50000.00"),
+            netamt=Decimal("48500.00"),
+            batavamt=Decimal("500.00"),
+            bora_amt=Decimal("300.00"),
+            dramt=Decimal("400.00"),
+            qi=Decimal("100.00"),
+            other=Decimal("200.00"),
+        )
+        SaleDetails.objects.create(
+            salemaster=sale,
+            item=self.item,
+            qty=Decimal("25.00"),
+            rate=Decimal("2000.00"),
+            amount=Decimal("50000.00"),
+        )
+
+        purchase = PurchaseMaster.objects.create(
+            invno=9902,
+            serial_no="SN-9902",
+            org=self.org,
+            invdate=date.today(),
+            party=self.party,
+            broker=self.broker,
+            firm=self.firm,
+            totalamt=Decimal("30000.00"),
+            netamt=Decimal("29500.00"),
+            batavamt=Decimal("300.00"),
+            bora_amt=Decimal("150.00"),
+            dramt=Decimal("200.00"),
+            qi=Decimal("50.00"),
+            other=Decimal("100.00"),
+        )
+        PurchaseDetails.objects.create(
+            purchasemaster=purchase,
+            item=self.item,
+            qty=Decimal("15.00"),
+            rate=Decimal("2000.00"),
+            amount=Decimal("30000.00"),
+        )
+
+        dp = DailyPage.objects.create(org=self.org, date=date.today())
+        JamaEntry.objects.create(
+            daily_page=dp,
+            party=self.party,
+            broker=self.broker,
+            firm=self.firm,
+            amount=Decimal("10000.00")
+        )
+        NaameEntry.objects.create(
+            daily_page=dp,
+            party=self.party,
+            broker=self.broker,
+            firm=self.firm,
+            amount=Decimal("4000.00")
+        )
+
+        # 3. Test Dashboard GET view
+        resp = self.client.get("/report/firm-summary/")
+        self.assertEqual(resp.status_code, 200)
+        self.assertContains(resp, self.firm.firmname)
+        self.assertContains(resp, "Firm Business Summary")
+        self.assertIn("firm_rows", resp.context)
+        self.assertIn("grand_totals", resp.context)
+
+        gt = resp.context["grand_totals"]
+        self.assertEqual(gt["sale_net_amt"], Decimal("48500.00"))
+        self.assertEqual(gt["purchase_net_amt"], Decimal("29500.00"))
+        self.assertEqual(gt["jama_total"], Decimal("10000.00"))
+        self.assertEqual(gt["naame_total"], Decimal("4000.00"))
+        self.assertEqual(gt["voucher_net"], Decimal("6000.00"))
+        # Standing: 48500 - 29500 = 19000
+        self.assertEqual(gt["net_business_turnover"], Decimal("19000.00"))
+
+        # 4. Test PDF Export
+        resp_pdf = self.client.get("/report/firm-summary/pdf/")
+        self.assertEqual(resp_pdf.status_code, 200)
+        self.assertEqual(resp_pdf["Content-Type"], "application/pdf")
+        self.assertTrue(len(resp_pdf.content) > 500)
+
+        # 5. Test Excel Export
+        resp_excel = self.client.get("/report/firm-summary/excel/")
+        self.assertEqual(resp_excel.status_code, 200)
+        self.assertIn("spreadsheetml.sheet", resp_excel["Content-Type"])
+        self.assertTrue(len(resp_excel.content) > 500)
+
 

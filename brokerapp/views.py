@@ -15,7 +15,7 @@ from django.views.decorators.http import require_POST, require_GET
 from django.views.decorators.csrf import csrf_exempt
 from num2words import num2words
 from django.utils import timezone
-from django.db.models import Sum, Prefetch, F, FloatField, ExpressionWrapper, Q
+from django.db.models import Sum, Prefetch, F, FloatField, ExpressionWrapper, Q, Count, Max
 from django.utils.dateparse import parse_date
 from django.http import HttpResponse
 from django.db.models import ProtectedError
@@ -4453,28 +4453,6 @@ def daily_page_jama_add(request):
             firm_obj = None
             firm_name_text = firm_id  # fallback to posted value
 
-    # Duplicate check: check if an entry with this entity already exists on this date
-    existing_filter = {'daily_page__org': request.current_org, 'daily_page__date': date_obj}
-    existing_entry = None
-    dup_label = ""
-    if broker and party:
-        existing_entry = JamaEntry.objects.filter(**existing_filter, broker=broker, party=party).first()
-        dup_label = f"Broker '{broker.brokername}' and Party '{party.partyname}'"
-    elif broker:
-        existing_entry = JamaEntry.objects.filter(**existing_filter, broker=broker).first()
-        dup_label = f"Broker '{broker.brokername}'"
-    elif party:
-        existing_entry = JamaEntry.objects.filter(**existing_filter, party=party).first()
-        dup_label = f"Party '{party.partyname}'"
-
-    if existing_entry:
-        return JsonResponse({
-            'error': f"{dup_label} Jama entry is already done on this day ({date_obj.strftime('%d/%m/%Y')}). Opening in edit view.",
-            'is_duplicate': True,
-            'existing_entry_no': existing_entry.entry_no,
-            'entry_type': 'jama'
-        }, status=409)
-
     with transaction.atomic():
         daily_page, _ = DailyPage.objects.get_or_create(org=request.current_org, date=date_obj)
 
@@ -4560,28 +4538,6 @@ def daily_page_naame_add(request):
         except Exception:
             firm_obj = None
             firm_name_text = firm_id
-
-    # Duplicate check: check if an entry with this entity already exists on this date
-    existing_filter = {'daily_page__org': request.current_org, 'daily_page__date': date_obj}
-    existing_entry = None
-    dup_label = ""
-    if broker and party:
-        existing_entry = NaameEntry.objects.filter(**existing_filter, broker=broker, party=party).first()
-        dup_label = f"Broker '{broker.brokername}' and Party '{party.partyname}'"
-    elif broker:
-        existing_entry = NaameEntry.objects.filter(**existing_filter, broker=broker).first()
-        dup_label = f"Broker '{broker.brokername}'"
-    elif party:
-        existing_entry = NaameEntry.objects.filter(**existing_filter, party=party).first()
-        dup_label = f"Party '{party.partyname}'"
-
-    if existing_entry:
-        return JsonResponse({
-            'error': f"{dup_label} Naame entry is already done on this day ({date_obj.strftime('%d/%m/%Y')}). Opening in edit view.",
-            'is_duplicate': True,
-            'existing_entry_no': existing_entry.entry_no,
-            'entry_type': 'naame'
-        }, status=409)
 
     with transaction.atomic():
         daily_page, _ = DailyPage.objects.get_or_create(org=request.current_org, date=date_obj)
@@ -7990,3 +7946,623 @@ class AllBrokerBalanceView(TemplateView):
         elif sort_by in ["opening", "sale", "purchase", "naame", "jama", "balance"]:
             rows.sort(key=lambda x: x[sort_by], reverse=reverse)
         return {"rows": rows, "totals": totals, "start": start, "end": end}
+
+
+def get_firm_summary_data(request):
+    """
+    Helper function to aggregate firm business summary data scoped to current organization and date/firm filters.
+    """
+    from_date = request.GET.get("from_date", "").strip()
+    to_date = request.GET.get("to_date", "").strip()
+    firm_filter = request.GET.get("firm", "").strip()
+
+    # Base querysets scoped to current_org
+    sales_qs = SaleMaster.objects.filter(org=request.current_org)
+    purchases_qs = PurchaseMaster.objects.filter(org=request.current_org)
+    jama_qs = JamaEntry.objects.filter(daily_page__org=request.current_org)
+    naame_qs = NaameEntry.objects.filter(daily_page__org=request.current_org)
+
+    # Date filtering
+    if from_date:
+        sales_qs = sales_qs.filter(invdate__gte=from_date)
+        purchases_qs = purchases_qs.filter(invdate__gte=from_date)
+        jama_qs = jama_qs.filter(daily_page__date__gte=from_date)
+        naame_qs = naame_qs.filter(daily_page__date__gte=from_date)
+    if to_date:
+        sales_qs = sales_qs.filter(invdate__lte=to_date)
+        purchases_qs = purchases_qs.filter(invdate__lte=to_date)
+        jama_qs = jama_qs.filter(daily_page__date__lte=to_date)
+        naame_qs = naame_qs.filter(daily_page__date__lte=to_date)
+
+    all_firms = list(Firm.objects.all().order_by("firmname"))
+
+    if firm_filter and firm_filter != "all":
+        target_firms = [f for f in all_firms if str(f.pk) == firm_filter]
+        if not target_firms:
+            target_firms = [Firm(firmname=firm_filter)]
+    else:
+        target_firms = all_firms
+
+    firm_rows = []
+    grand_totals = {
+        "sale_count": 0,
+        "sale_qty": Decimal("0.00"),
+        "sale_total_amt": Decimal("0.00"),
+        "sale_net_amt": Decimal("0.00"),
+        "sale_batav": Decimal("0.00"),
+        "sale_bora": Decimal("0.00"),
+        "sale_dalali": Decimal("0.00"),
+        "sale_qi": Decimal("0.00"),
+        "sale_other": Decimal("0.00"),
+        "purchase_count": 0,
+        "purchase_qty": Decimal("0.00"),
+        "purchase_total_amt": Decimal("0.00"),
+        "purchase_net_amt": Decimal("0.00"),
+        "purchase_batav": Decimal("0.00"),
+        "purchase_bora": Decimal("0.00"),
+        "purchase_dalali": Decimal("0.00"),
+        "purchase_qi": Decimal("0.00"),
+        "purchase_other": Decimal("0.00"),
+        "total_expenses": Decimal("0.00"),
+        "total_batav": Decimal("0.00"),
+        "total_bora": Decimal("0.00"),
+        "total_dalali": Decimal("0.00"),
+        "total_qi": Decimal("0.00"),
+        "total_other": Decimal("0.00"),
+        "jama_total": Decimal("0.00"),
+        "naame_total": Decimal("0.00"),
+        "voucher_net": Decimal("0.00"),
+        "net_business_turnover": Decimal("0.00"),
+    }
+
+    for f in target_firms:
+        fname = f.firmname
+        f_sales = sales_qs.filter(firm=f)
+        f_purchases = purchases_qs.filter(firm=f)
+
+        s_agg = f_sales.aggregate(
+            cnt=Count("invno"),
+            tot_amt=Sum("totalamt"),
+            net_amt=Sum("netamt"),
+            batav=Sum("batavamt"),
+            bora=Sum("bora_amt"),
+            dalali=Sum("dramt"),
+            qi=Sum("qi"),
+            other=Sum("other"),
+        )
+        s_qty = SaleDetails.objects.filter(salemaster__in=f_sales).aggregate(tot_qty=Sum("qty"))["tot_qty"] or Decimal("0.00")
+
+        p_agg = f_purchases.aggregate(
+            cnt=Count("invno"),
+            tot_amt=Sum("totalamt"),
+            net_amt=Sum("netamt"),
+            batav=Sum("batavamt"),
+            bora=Sum("bora_amt"),
+            dalali=Sum("dramt"),
+            qi=Sum("qi"),
+            other=Sum("other"),
+        )
+        p_qty = PurchaseDetails.objects.filter(purchasemaster__in=f_purchases).aggregate(tot_qty=Sum("qty"))["tot_qty"] or Decimal("0.00")
+
+        # Jama / Naame entries (check both foreign key and textual fallback)
+        f_jama = jama_qs.filter(Q(firm=f) | Q(firm_name=fname))
+        f_naame = naame_qs.filter(Q(firm=f) | Q(firm_name=fname))
+
+        jama_sum = f_jama.aggregate(tot=Sum("amount"))["tot"] or Decimal("0.00")
+        naame_sum = f_naame.aggregate(tot=Sum("amount"))["tot"] or Decimal("0.00")
+        voucher_net = jama_sum - naame_sum
+
+        s_cnt = s_agg["cnt"] or 0
+        s_tot = s_agg["tot_amt"] or Decimal("0.00")
+        s_net = s_agg["net_amt"] or Decimal("0.00")
+        s_batav = s_agg["batav"] or Decimal("0.00")
+        s_bora = s_agg["bora"] or Decimal("0.00")
+        s_dalali = s_agg["dalali"] or Decimal("0.00")
+        s_qi = s_agg["qi"] or Decimal("0.00")
+        s_other = s_agg["other"] or Decimal("0.00")
+
+        p_cnt = p_agg["cnt"] or 0
+        p_tot = p_agg["tot_amt"] or Decimal("0.00")
+        p_net = p_agg["net_amt"] or Decimal("0.00")
+        p_batav = p_agg["batav"] or Decimal("0.00")
+        p_bora = p_agg["bora"] or Decimal("0.00")
+        p_dalali = p_agg["dalali"] or Decimal("0.00")
+        p_qi = p_agg["qi"] or Decimal("0.00")
+        p_other = p_agg["other"] or Decimal("0.00")
+
+        f_batav = s_batav + p_batav
+        f_bora = s_bora + p_bora
+        f_dalali = s_dalali + p_dalali
+        f_qi = s_qi + p_qi
+        f_other = s_other + p_other
+        f_expenses = f_batav + f_bora + f_dalali + f_qi + f_other
+
+        # Net Business Balance / Financial standing for the firm
+        # Sale Net - Purchase Net
+        net_standing = s_net - p_net
+
+        firm_row = {
+            "firm": f,
+            "firmname": fname,
+            "sale_count": s_cnt,
+            "sale_qty": s_qty,
+            "sale_total_amt": s_tot,
+            "sale_net_amt": s_net,
+            "sale_batav": s_batav,
+            "sale_bora": s_bora,
+            "sale_dalali": s_dalali,
+            "sale_qi": s_qi,
+            "sale_other": s_other,
+            "purchase_count": p_cnt,
+            "purchase_qty": p_qty,
+            "purchase_total_amt": p_tot,
+            "purchase_net_amt": p_net,
+            "purchase_batav": p_batav,
+            "purchase_bora": p_bora,
+            "purchase_dalali": p_dalali,
+            "purchase_qi": p_qi,
+            "purchase_other": p_other,
+            "exp_batav": f_batav,
+            "exp_bora": f_bora,
+            "exp_dalali": f_dalali,
+            "exp_qi": f_qi,
+            "exp_other": f_other,
+            "total_expenses": f_expenses,
+            "jama_amount": jama_sum,
+            "naame_amount": naame_sum,
+            "voucher_net": voucher_net,
+            "net_standing": net_standing,
+        }
+        firm_rows.append(firm_row)
+
+        grand_totals["sale_count"] += s_cnt
+        grand_totals["sale_qty"] += s_qty
+        grand_totals["sale_total_amt"] += s_tot
+        grand_totals["sale_net_amt"] += s_net
+        grand_totals["sale_batav"] += s_batav
+        grand_totals["sale_bora"] += s_bora
+        grand_totals["sale_dalali"] += s_dalali
+        grand_totals["sale_qi"] += s_qi
+        grand_totals["sale_other"] += s_other
+
+        grand_totals["purchase_count"] += p_cnt
+        grand_totals["purchase_qty"] += p_qty
+        grand_totals["purchase_total_amt"] += p_tot
+        grand_totals["purchase_net_amt"] += p_net
+        grand_totals["purchase_batav"] += p_batav
+        grand_totals["purchase_bora"] += p_bora
+        grand_totals["purchase_dalali"] += p_dalali
+        grand_totals["purchase_qi"] += p_qi
+        grand_totals["purchase_other"] += p_other
+
+        grand_totals["total_batav"] += f_batav
+        grand_totals["total_bora"] += f_bora
+        grand_totals["total_dalali"] += f_dalali
+        grand_totals["total_qi"] += f_qi
+        grand_totals["total_other"] += f_other
+        grand_totals["total_expenses"] += f_expenses
+
+        grand_totals["jama_total"] += jama_sum
+        grand_totals["naame_total"] += naame_sum
+        grand_totals["voucher_net"] += voucher_net
+        grand_totals["net_business_turnover"] += net_standing
+
+    return {
+        "from_date": from_date,
+        "to_date": to_date,
+        "selected_firm": firm_filter,
+        "all_firms": all_firms,
+        "firm_rows": firm_rows,
+        "grand_totals": grand_totals,
+    }
+
+
+@login_required
+def firm_business_summary(request):
+    """
+    Firm-wise centralized business summary dashboard & report.
+    """
+    data = get_firm_summary_data(request)
+    return render(request, "brokerapp/firm_business_summary.html", data)
+
+
+@login_required
+def firm_business_summary_pdf(request):
+    """
+    Export professional PDF statement for firm business summary.
+    """
+    data = get_firm_summary_data(request)
+    firm_rows = data["firm_rows"]
+    gt = data["grand_totals"]
+    from_date = data["from_date"]
+    to_date = data["to_date"]
+
+    pdf = get_unicode_pdf(orientation="L", unit="mm", format="A4")
+    pdf.set_auto_page_break(auto=True, margin=10)
+    pdf.add_page()
+
+    font_name = getattr(pdf, "default_font_name", "Helvetica")
+
+    # Header Title
+    pdf.set_font(font_name, "B", 15)
+    pdf.set_text_color(24, 43, 73)
+    pdf.cell(0, 8, "Firm Business Summary Report", ln=1, align="C")
+
+    # Sub-header meta
+    pdf.set_font(font_name, "", 9)
+    pdf.set_text_color(80, 80, 80)
+    org_name = getattr(request.current_org, "orgname", str(request.current_org or ""))
+    date_range_str = f"Date Range: {from_date or 'Beginning'} to {to_date or 'Present'}"
+    meta_str = f"Organization: {org_name}  |  {date_range_str}  |  Generated: {timezone.now().strftime('%d-%m-%Y %I:%M %p')}"
+    pdf.cell(0, 5, meta_str, ln=1, align="C")
+    pdf.ln(3)
+
+    # Executive KPI Cards (6 mini cards in landscape)
+    kpis = [
+        ("Total Sales (Net)", f"{gt['sale_net_amt']:,.2f}", (40, 167, 69)),
+        ("Total Purchases (Net)", f"{gt['purchase_net_amt']:,.2f}", (220, 53, 69)),
+        ("Total Expenses", f"{gt['total_expenses']:,.2f}", (255, 140, 0)),
+        ("Net Standing", f"{gt['net_business_turnover']:,.2f}", (13, 110, 253)),
+        ("Total Jama", f"{gt['jama_total']:,.2f}", (25, 135, 84)),
+        ("Total Naame", f"{gt['naame_total']:,.2f}", (108, 117, 125)),
+    ]
+    card_w = 44.5
+    card_h = 13
+    start_x = 10
+    start_y = pdf.get_y()
+
+    for i, (title, val, (cr, cg, cb)) in enumerate(kpis):
+        x = start_x + (i * 46)
+        pdf.set_xy(x, start_y)
+        pdf.set_fill_color(248, 249, 250)
+        pdf.set_draw_color(210, 215, 225)
+        pdf.rect(x, start_y, card_w, card_h, "DF")
+        
+        # Color bar top
+        pdf.set_fill_color(cr, cg, cb)
+        pdf.rect(x, start_y, card_w, 1.5, "F")
+
+        pdf.set_xy(x, start_y + 2)
+        pdf.set_font(font_name, "B", 7.5)
+        pdf.set_text_color(100, 100, 100)
+        pdf.cell(card_w, 4, title, align="C")
+
+        pdf.set_xy(x, start_y + 6.5)
+        pdf.set_font(font_name, "B", 9)
+        pdf.set_text_color(cr, cg, cb)
+        pdf.cell(card_w, 5, f"INR {val}", align="C")
+
+    pdf.set_y(start_y + card_h + 4)
+
+    # Comparison Table Headers
+    # Total printable width = 277mm (297 - 20)
+    cols = [
+        ("Firm Name", 50, "L"),
+        ("Sale Net", 32, "R"),
+        ("Purchase Net", 32, "R"),
+        ("Total Expenses", 33, "R"),
+        ("Total Jama", 32, "R"),
+        ("Total Naame", 32, "R"),
+        ("Voucher Net", 32, "R"),
+        ("Net Standing", 34, "R"),
+    ]
+
+    pdf.set_fill_color(30, 41, 59)
+    pdf.set_text_color(255, 255, 255)
+    pdf.set_draw_color(200, 200, 200)
+    pdf.set_font(font_name, "B", 8.5)
+
+    for col_name, w, align in cols:
+        pdf.cell(w, 7, col_name, border=1, align=align, fill=True)
+    pdf.ln(7)
+
+    # Rows
+    pdf.set_text_color(20, 20, 20)
+    pdf.set_font(font_name, "", 8)
+    row_alt = False
+
+    for r in firm_rows:
+        if row_alt:
+            pdf.set_fill_color(245, 248, 252)
+        else:
+            pdf.set_fill_color(255, 255, 255)
+        row_alt = not row_alt
+
+        fname_display = r["firmname"]
+        if len(fname_display) > 28:
+            fname_display = fname_display[:26] + ".."
+
+        pdf.cell(50, 6.5, f"  {fname_display}", border=1, align="L", fill=True)
+        pdf.cell(32, 6.5, f"{r['sale_net_amt']:,.2f}", border=1, align="R", fill=True)
+        pdf.cell(32, 6.5, f"{r['purchase_net_amt']:,.2f}", border=1, align="R", fill=True)
+        pdf.cell(33, 6.5, f"{r['total_expenses']:,.2f}", border=1, align="R", fill=True)
+        pdf.cell(32, 6.5, f"{r['jama_amount']:,.2f}", border=1, align="R", fill=True)
+        pdf.cell(32, 6.5, f"{r['naame_amount']:,.2f}", border=1, align="R", fill=True)
+        pdf.cell(32, 6.5, f"{r['voucher_net']:,.2f}", border=1, align="R", fill=True)
+        pdf.cell(34, 6.5, f"{r['net_standing']:,.2f}", border=1, align="R", fill=True)
+        pdf.ln(6.5)
+
+    # Grand Totals Row
+    pdf.set_fill_color(230, 235, 245)
+    pdf.set_text_color(10, 10, 10)
+    pdf.set_font(font_name, "B", 8.5)
+    pdf.cell(50, 7.5, "  Total Across Firms", border=1, align="L", fill=True)
+    pdf.cell(32, 7.5, f"{gt['sale_net_amt']:,.2f}", border=1, align="R", fill=True)
+    pdf.cell(32, 7.5, f"{gt['purchase_net_amt']:,.2f}", border=1, align="R", fill=True)
+    pdf.cell(33, 7.5, f"{gt['total_expenses']:,.2f}", border=1, align="R", fill=True)
+    pdf.cell(32, 7.5, f"{gt['jama_total']:,.2f}", border=1, align="R", fill=True)
+    pdf.cell(32, 7.5, f"{gt['naame_total']:,.2f}", border=1, align="R", fill=True)
+    pdf.cell(32, 7.5, f"{gt['voucher_net']:,.2f}", border=1, align="R", fill=True)
+    pdf.cell(34, 7.5, f"{gt['net_business_turnover']:,.2f}", border=1, align="R", fill=True)
+    pdf.ln(9)
+
+    # Sub-breakdown of Expenses Table
+    pdf.set_font(font_name, "B", 9.5)
+    pdf.set_text_color(24, 43, 73)
+    pdf.cell(0, 6, "Expense Breakdown Details (Batav, Bora, Dalali, Per Lot QI, Other)", ln=1, align="L")
+
+    exp_cols = [
+        ("Firm Name", 50, "L"),
+        ("Batav Amt", 37, "R"),
+        ("Bora Amt", 37, "R"),
+        ("Dalali (DR)", 37, "R"),
+        ("Per Lot / QI", 37, "R"),
+        ("Other Charges", 37, "R"),
+        ("Total Expenses", 42, "R"),
+    ]
+    pdf.set_fill_color(71, 85, 105)
+    pdf.set_text_color(255, 255, 255)
+    pdf.set_font(font_name, "B", 8)
+    for col_name, w, align in exp_cols:
+        pdf.cell(w, 6.5, col_name, border=1, align=align, fill=True)
+    pdf.ln(6.5)
+
+    pdf.set_text_color(20, 20, 20)
+    pdf.set_font(font_name, "", 7.5)
+    row_alt = False
+    for r in firm_rows:
+        if row_alt:
+            pdf.set_fill_color(248, 250, 252)
+        else:
+            pdf.set_fill_color(255, 255, 255)
+        row_alt = not row_alt
+
+        fname_display = r["firmname"]
+        if len(fname_display) > 28:
+            fname_display = fname_display[:26] + ".."
+
+        pdf.cell(50, 6, f"  {fname_display}", border=1, align="L", fill=True)
+        pdf.cell(37, 6, f"{r['exp_batav']:,.2f}", border=1, align="R", fill=True)
+        pdf.cell(37, 6, f"{r['exp_bora']:,.2f}", border=1, align="R", fill=True)
+        pdf.cell(37, 6, f"{r['exp_dalali']:,.2f}", border=1, align="R", fill=True)
+        pdf.cell(37, 6, f"{r['exp_qi']:,.2f}", border=1, align="R", fill=True)
+        pdf.cell(37, 6, f"{r['exp_other']:,.2f}", border=1, align="R", fill=True)
+        pdf.cell(42, 6, f"{r['total_expenses']:,.2f}", border=1, align="R", fill=True)
+        pdf.ln(6)
+
+    # Exp grand totals
+    pdf.set_fill_color(230, 235, 245)
+    pdf.set_text_color(10, 10, 10)
+    pdf.set_font(font_name, "B", 8)
+    pdf.cell(50, 6.5, "  Total Expenses", border=1, align="L", fill=True)
+    pdf.cell(37, 6.5, f"{gt['total_batav']:,.2f}", border=1, align="R", fill=True)
+    pdf.cell(37, 6.5, f"{gt['total_bora']:,.2f}", border=1, align="R", fill=True)
+    pdf.cell(37, 6.5, f"{gt['total_dalali']:,.2f}", border=1, align="R", fill=True)
+    pdf.cell(37, 6.5, f"{gt['total_qi']:,.2f}", border=1, align="R", fill=True)
+    pdf.cell(37, 6.5, f"{gt['total_other']:,.2f}", border=1, align="R", fill=True)
+    pdf.cell(42, 6.5, f"{gt['total_expenses']:,.2f}", border=1, align="R", fill=True)
+    pdf.ln(6.5)
+
+    try:
+        pdf_bytes = pdf.output(dest="S")
+        if isinstance(pdf_bytes, str):
+            pdf_bytes = pdf_bytes.encode("latin-1")
+        resp = HttpResponse(pdf_bytes, content_type="application/pdf")
+        resp["Content-Disposition"] = 'inline; filename="firm_business_summary.pdf"'
+        return resp
+    except Exception:
+        buf = io.BytesIO()
+        pdf.output(buf)
+        buf.seek(0)
+        resp = HttpResponse(buf.read(), content_type="application/pdf")
+        resp["Content-Disposition"] = 'inline; filename="firm_business_summary.pdf"'
+        return resp
+
+
+@login_required
+def firm_business_summary_excel(request):
+    """
+    Export firm business summary to Excel (.xlsx) using openpyxl.
+    """
+    try:
+        from openpyxl import Workbook
+        from openpyxl.styles import Font, PatternFill, Alignment, Border, Side
+        from openpyxl.utils import get_column_letter
+    except ImportError:
+        return HttpResponse("openpyxl library not installed.", status=500)
+
+    data = get_firm_summary_data(request)
+    firm_rows = data["firm_rows"]
+    gt = data["grand_totals"]
+    from_date = data["from_date"]
+    to_date = data["to_date"]
+
+    wb = Workbook()
+    ws = wb.active
+    ws.title = "Firm Summary"
+
+    # Styling helpers
+    header_fill = PatternFill(start_color="1E293B", end_color="1E293B", fill_type="solid")
+    header_font = Font(name="Calibri", size=11, bold=True, color="FFFFFF")
+    subhead_fill = PatternFill(start_color="475569", end_color="475569", fill_type="solid")
+    subhead_font = Font(name="Calibri", size=10, bold=True, color="FFFFFF")
+    total_fill = PatternFill(start_color="E2E8F0", end_color="E2E8F0", fill_type="solid")
+    total_font = Font(name="Calibri", size=10, bold=True)
+    thin_border = Border(
+        left=Side(style="thin", color="CCCCCC"),
+        right=Side(style="thin", color="CCCCCC"),
+        top=Side(style="thin", color="CCCCCC"),
+        bottom=Side(style="thin", color="CCCCCC"),
+    )
+
+    # Title & Subtitle
+    ws.merge_cells("A1:I1")
+    title_cell = ws["A1"]
+    title_cell.value = "FIRM BUSINESS SUMMARY REPORT"
+    title_cell.font = Font(name="Calibri", size=16, bold=True, color="1E3A8A")
+    title_cell.alignment = Alignment(horizontal="center", vertical="center")
+
+    ws.merge_cells("A2:I2")
+    org_name = getattr(request.current_org, "orgname", str(request.current_org or ""))
+    date_str = f"Date Range: {from_date or 'Beginning'} to {to_date or 'Present'}"
+    sub_cell = ws["A2"]
+    sub_cell.value = f"Organization: {org_name} | {date_str} | Generated: {timezone.now().strftime('%d-%m-%Y %H:%M')}"
+    sub_cell.font = Font(name="Calibri", size=10, italic=True, color="555555")
+    sub_cell.alignment = Alignment(horizontal="center", vertical="center")
+
+    ws.append([])  # blank row 3
+
+    # Main Firm Summary Comparison Table
+    headers = [
+        "Firm Name", "Sale Invoices", "Sale Qty", "Sale Net (INR)",
+        "Purchase Invoices", "Purchase Qty", "Purchase Net (INR)",
+        "Total Expenses (INR)", "Jama (INR)", "Naame (INR)",
+        "Net Voucher (INR)", "Net Standing (INR)"
+    ]
+    ws.append(headers)
+    header_row_num = ws.max_row
+    for col_idx in range(1, len(headers) + 1):
+        cell = ws.cell(row=header_row_num, column=col_idx)
+        cell.fill = header_fill
+        cell.font = header_font
+        cell.alignment = Alignment(horizontal="center" if col_idx > 1 else "left", vertical="center")
+
+    for r in firm_rows:
+        ws.append([
+            r["firmname"],
+            r["sale_count"],
+            float(r["sale_qty"]),
+            float(r["sale_net_amt"]),
+            r["purchase_count"],
+            float(r["purchase_qty"]),
+            float(r["purchase_net_amt"]),
+            float(r["total_expenses"]),
+            float(r["jama_amount"]),
+            float(r["naame_amount"]),
+            float(r["voucher_net"]),
+            float(r["net_standing"]),
+        ])
+        curr_row = ws.max_row
+        for col_idx in range(1, len(headers) + 1):
+            c = ws.cell(row=curr_row, column=col_idx)
+            c.border = thin_border
+            if col_idx > 1:
+                c.alignment = Alignment(horizontal="right")
+                if col_idx in [3, 4, 6, 7, 8, 9, 10, 11, 12]:
+                    c.number_format = "#,##0.00"
+
+    # Grand Totals Row
+    ws.append([
+        "TOTAL ACROSS FIRMS",
+        gt["sale_count"],
+        float(gt["sale_qty"]),
+        float(gt["sale_net_amt"]),
+        gt["purchase_count"],
+        float(gt["purchase_qty"]),
+        float(gt["purchase_net_amt"]),
+        float(gt["total_expenses"]),
+        float(gt["jama_total"]),
+        float(gt["naame_total"]),
+        float(gt["voucher_net"]),
+        float(gt["net_business_turnover"]),
+    ])
+    tot_row_num = ws.max_row
+    for col_idx in range(1, len(headers) + 1):
+        c = ws.cell(row=tot_row_num, column=col_idx)
+        c.fill = total_fill
+        c.font = total_font
+        c.border = thin_border
+        if col_idx > 1:
+            c.alignment = Alignment(horizontal="right")
+            if col_idx in [3, 4, 6, 7, 8, 9, 10, 11, 12]:
+                c.number_format = "#,##0.00"
+
+    # Expense Breakdown Sheet / Section
+    ws.append([])
+    ws.append([])
+    ws.append(["DETAILED EXPENSE BREAKDOWN PER FIRM"])
+    exp_title_row = ws.max_row
+    ws.cell(row=exp_title_row, column=1).font = Font(name="Calibri", size=12, bold=True, color="1E3A8A")
+
+    exp_headers = [
+        "Firm Name", "Batav Amt (INR)", "Bora Amt (INR)", "Dalali Amt (INR)",
+        "Per Lot QI (INR)", "Other Amt (INR)", "Total Expenses (INR)"
+    ]
+    ws.append(exp_headers)
+    exp_hrow = ws.max_row
+    for col_idx in range(1, len(exp_headers) + 1):
+        cell = ws.cell(row=exp_hrow, column=col_idx)
+        cell.fill = subhead_fill
+        cell.font = subhead_font
+        cell.alignment = Alignment(horizontal="center" if col_idx > 1 else "left", vertical="center")
+
+    for r in firm_rows:
+        ws.append([
+            r["firmname"],
+            float(r["exp_batav"]),
+            float(r["exp_bora"]),
+            float(r["exp_dalali"]),
+            float(r["exp_qi"]),
+            float(r["exp_other"]),
+            float(r["total_expenses"]),
+        ])
+        curr_row = ws.max_row
+        for col_idx in range(1, len(exp_headers) + 1):
+            c = ws.cell(row=curr_row, column=col_idx)
+            c.border = thin_border
+            if col_idx > 1:
+                c.alignment = Alignment(horizontal="right")
+                c.number_format = "#,##0.00"
+
+    # Expense Grand Totals
+    ws.append([
+        "TOTAL EXPENSES",
+        float(gt["total_batav"]),
+        float(gt["total_bora"]),
+        float(gt["total_dalali"]),
+        float(gt["total_qi"]),
+        float(gt["total_other"]),
+        float(gt["total_expenses"]),
+    ])
+    exp_tot_row = ws.max_row
+    for col_idx in range(1, len(exp_headers) + 1):
+        c = ws.cell(row=exp_tot_row, column=col_idx)
+        c.fill = total_fill
+        c.font = total_font
+        c.border = thin_border
+        if col_idx > 1:
+            c.alignment = Alignment(horizontal="right")
+            c.number_format = "#,##0.00"
+
+    # Auto-adjust column widths
+    for col in ws.columns:
+        max_len = 0
+        col_letter = get_column_letter(col[0].column)
+        for cell in col:
+            val_str = str(cell.value or "")
+            if len(val_str) > max_len and cell.row > 2:  # ignore merged banner
+                max_len = len(val_str)
+        ws.column_dimensions[col_letter].width = max(max_len + 3, 14)
+
+    out = io.BytesIO()
+    wb.save(out)
+    out.seek(0)
+
+    filename = f"firm_business_summary_{timezone.now().strftime('%Y%m%d_%H%M')}.xlsx"
+    resp = HttpResponse(
+        out.read(),
+        content_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+    )
+    resp["Content-Disposition"] = f'attachment; filename="{filename}"'
+    return resp
+

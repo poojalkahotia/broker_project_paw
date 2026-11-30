@@ -1,0 +1,325 @@
+{% extends 'brokerapp/base.html' %}
+{% load static %}
+
+{% block title %}Firm Business Summary{% endblock %}
+
+{% block content %}
+<style>
+  .kpi-card {
+    border-radius: 10px;
+    border-left: 5px solid;
+  }
+  .kpi-sale { border-left-color: #198754; background: #f8fdf9; }
+  .kpi-purchase { border-left-color: #dc3545; background: #fdf8f8; }
+  .kpi-expense { border-left-color: #fd7e14; background: #fffaf5; }
+  .kpi-turnover { border-left-color: #0d6efd; background: #f4f8ff; }
+  .kpi-jama { border-left-color: #20c997; background: #f6fcfb; }
+  .kpi-naame { border-left-color: #6c757d; background: #f8f9fa; }
+
+  .table th {
+    font-size: 0.82rem;
+    letter-spacing: 0.3px;
+    text-transform: uppercase;
+    vertical-align: middle;
+  }
+  .table td {
+    font-size: 0.88rem;
+    vertical-align: middle;
+  }
+  .sub-expense-box {
+    background: #fdfefe;
+    border: 1px dashed #cbd5e1;
+    border-radius: 6px;
+    padding: 10px 14px;
+    margin: 8px 0;
+  }
+  .badge-metric {
+    font-size: 0.75rem;
+    font-weight: 600;
+    padding: 0.35em 0.65em;
+  }
+</style>
+
+<div class="container-fluid px-0 mb-5">
+  <!-- Page Header -->
+  <div class="d-flex justify-content-between align-items-center mb-3 flex-wrap gap-2">
+    <div>
+      <h3 class="fw-bold text-dark mb-0">
+        Firm Business Summary
+      </h3>
+      <p class="text-muted small mb-0">
+        Consolidated financial and operational standing across all firms (Sales, Purchases, Expenses, Daily Vouchers).
+      </p>
+    </div>
+    <div class="d-flex gap-2">
+      <a href="{% url 'firm_business_summary_pdf' %}?from_date={{ from_date }}&to_date={{ to_date }}&firm={{ selected_firm }}" 
+         target="_blank" class="btn btn-danger btn-sm shadow-sm">
+        <i class="fas fa-file-pdf me-1"></i> Export PDF
+      </a>
+      <a href="{% url 'firm_business_summary_excel' %}?from_date={{ from_date }}&to_date={{ to_date }}&firm={{ selected_firm }}" 
+         class="btn btn-success btn-sm shadow-sm">
+        <i class="fas fa-file-excel me-1"></i> Export Excel
+      </a>
+    </div>
+  </div>
+
+  <!-- Filter Bar -->
+  <div class="card shadow-sm border-0 mb-4 bg-light">
+    <div class="card-body py-3">
+      <form method="get" class="row g-2 align-items-end">
+        <div class="col-md-3 col-sm-6">
+          <label class="form-label small fw-semibold text-secondary mb-1">From Date</label>
+          <input type="date" name="from_date" class="form-control form-control-sm" value="{{ from_date }}">
+        </div>
+        <div class="col-md-3 col-sm-6">
+          <label class="form-label small fw-semibold text-secondary mb-1">To Date</label>
+          <input type="date" name="to_date" class="form-control form-control-sm" value="{{ to_date }}">
+        </div>
+        <div class="col-md-3 col-sm-6">
+          <label class="form-label small fw-semibold text-secondary mb-1">Firm</label>
+          <select name="firm" class="form-select form-select-sm">
+            <option value="all">All Firms</option>
+            {% for f in all_firms %}
+              <option value="{{ f.pk }}" {% if selected_firm == f.pk|stringformat:"s" %}selected{% endif %}>
+                {{ f.firmname }}
+              </option>
+            {% endfor %}
+          </select>
+        </div>
+        <div class="col-md-3 col-sm-6 d-flex gap-2">
+          <button type="submit" class="btn btn-primary btn-sm flex-fill">
+            Filter
+          </button>
+          <a href="{% url 'firm_business_summary' %}" class="btn btn-outline-secondary btn-sm flex-fill">
+            Reset
+          </a>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- Top Executive KPI Cards -->
+  <div class="row g-3 mb-4">
+    <!-- Sales KPI -->
+    <div class="col-xl-2 col-md-4 col-sm-6">
+      <div class="card shadow-sm border-0 kpi-card kpi-sale h-100 p-3">
+        <div>
+          <span class="text-uppercase text-muted fw-bold" style="font-size:0.7rem;">Total Sales (Net)</span>
+          <h5 class="fw-bold text-success mb-1 mt-1">₹{{ grand_totals.sale_net_amt|floatformat:2 }}</h5>
+          <small class="text-muted d-block" style="font-size:0.75rem;">
+            {{ grand_totals.sale_count }} Invoices | {{ grand_totals.sale_qty|floatformat:2 }} Qty
+          </small>
+        </div>
+      </div>
+    </div>
+
+    <!-- Purchases KPI -->
+    <div class="col-xl-2 col-md-4 col-sm-6">
+      <div class="card shadow-sm border-0 kpi-card kpi-purchase h-100 p-3">
+        <div>
+          <span class="text-uppercase text-muted fw-bold" style="font-size:0.7rem;">Total Purchases (Net)</span>
+          <h5 class="fw-bold text-danger mb-1 mt-1">₹{{ grand_totals.purchase_net_amt|floatformat:2 }}</h5>
+          <small class="text-muted d-block" style="font-size:0.75rem;">
+            {{ grand_totals.purchase_count }} Invoices | {{ grand_totals.purchase_qty|floatformat:2 }} Qty
+          </small>
+        </div>
+      </div>
+    </div>
+
+    <!-- Expenses KPI -->
+    <div class="col-xl-2 col-md-4 col-sm-6">
+      <div class="card shadow-sm border-0 kpi-card kpi-expense h-100 p-3">
+        <div>
+          <span class="text-uppercase text-muted fw-bold" style="font-size:0.7rem;">Total Expenses</span>
+          <h5 class="fw-bold text-warning mb-1 mt-1" style="color: #fd7e14 !important;">₹{{ grand_totals.total_expenses|floatformat:2 }}</h5>
+          <small class="text-muted d-block" style="font-size:0.75rem;">
+            Batav, Bora, Dalali, QI & Other
+          </small>
+        </div>
+      </div>
+    </div>
+
+    <!-- Net Business Standing KPI -->
+    <div class="col-xl-2 col-md-4 col-sm-6">
+      <div class="card shadow-sm border-0 kpi-card kpi-turnover h-100 p-3">
+        <div>
+          <span class="text-uppercase text-muted fw-bold" style="font-size:0.7rem;">Net Standing</span>
+          <h5 class="fw-bold text-primary mb-1 mt-1">₹{{ grand_totals.net_business_turnover|floatformat:2 }}</h5>
+          <small class="text-muted d-block" style="font-size:0.75rem;">
+            Sale Net - Purchase Net
+          </small>
+        </div>
+      </div>
+    </div>
+
+    <!-- Total Jama KPI -->
+    <div class="col-xl-2 col-md-4 col-sm-6">
+      <div class="card shadow-sm border-0 kpi-card kpi-jama h-100 p-3">
+        <div>
+          <span class="text-uppercase text-muted fw-bold" style="font-size:0.7rem;">Total Jama (Cash In)</span>
+          <h5 class="fw-bold text-success mb-1 mt-1">₹{{ grand_totals.jama_total|floatformat:2 }}</h5>
+          <small class="text-muted d-block" style="font-size:0.75rem;">
+            Daily Vouchers (Receipts)
+          </small>
+        </div>
+      </div>
+    </div>
+
+    <!-- Total Naame KPI -->
+    <div class="col-xl-2 col-md-4 col-sm-6">
+      <div class="card shadow-sm border-0 kpi-card kpi-naame h-100 p-3">
+        <div>
+          <span class="text-uppercase text-muted fw-bold" style="font-size:0.7rem;">Total Naame (Cash Out)</span>
+          <h5 class="fw-bold text-secondary mb-1 mt-1">₹{{ grand_totals.naame_total|floatformat:2 }}</h5>
+          <small class="text-muted d-block" style="font-size:0.75rem;">
+            Daily Vouchers (Payments)
+          </small>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Firm Summary Comparison Table Card -->
+  <div class="card shadow-sm border-0">
+    <div class="card-header bg-dark text-white d-flex justify-content-between align-items-center py-2 px-3">
+      <h6 class="mb-0 fw-semibold">
+        <i class="fas fa-table-list me-2"></i>Firm-Wise Performance & Financial Balance Summary
+      </h6>
+      <span class="badge bg-secondary">{{ firm_rows|length }} Firm{{ firm_rows|length|pluralize }}</span>
+    </div>
+
+    <div class="table-responsive">
+      <table class="table table-hover table-bordered align-middle mb-0 text-end">
+        <thead class="table-light border-bottom border-2 text-dark">
+          <tr>
+            <th class="text-start" style="min-width: 180px;">Firm Name</th>
+            <th style="min-width: 120px;">Sales (Net ₹)</th>
+            <th style="min-width: 120px;">Purchases (Net ₹)</th>
+            <th style="min-width: 125px;">Expenses (₹)</th>
+            <th style="min-width: 110px;">Jama (₹)</th>
+            <th style="min-width: 110px;">Naame (₹)</th>
+            <th style="min-width: 120px;">Voucher Net (₹)</th>
+            <th style="min-width: 130px;">Net Standing (₹)</th>
+            <th class="text-center" style="min-width: 90px;">Action</th>
+          </tr>
+        </thead>
+        <tbody>
+          {% for r in firm_rows %}
+            <tr>
+              <td class="text-start fw-bold text-primary">
+                <i class="fas fa-building text-secondary me-2"></i>{{ r.firmname }}
+                <div class="text-muted fw-normal" style="font-size: 0.72rem;">
+                  Sale: {{ r.sale_count }} inv ({{ r.sale_qty|floatformat:2 }} Qty) | Purch: {{ r.purchase_count }} inv ({{ r.purchase_qty|floatformat:2 }} Qty)
+                </div>
+              </td>
+              <td class="fw-semibold text-success">₹{{ r.sale_net_amt|floatformat:2 }}</td>
+              <td class="fw-semibold text-danger">₹{{ r.purchase_net_amt|floatformat:2 }}</td>
+              <td>
+                <span class="fw-semibold text-warning" style="color:#fd7e14 !important;">₹{{ r.total_expenses|floatformat:2 }}</span>
+                <a href="#expCollapse_{{ forloop.counter }}" data-bs-toggle="collapse" class="text-decoration-none ms-1 text-muted" title="View Expense Details">
+                  <i class="fas fa-info-circle small"></i>
+                </a>
+              </td>
+              <td class="text-dark">₹{{ r.jama_amount|floatformat:2 }}</td>
+              <td class="text-dark">₹{{ r.naame_amount|floatformat:2 }}</td>
+              <td class="fw-semibold {% if r.voucher_net >= 0 %}text-success{% else %}text-danger{% endif %}">
+                ₹{{ r.voucher_net|floatformat:2 }}
+              </td>
+              <td class="fw-bold {% if r.net_standing >= 0 %}text-primary{% else %}text-danger{% endif %}">
+                ₹{{ r.net_standing|floatformat:2 }}
+              </td>
+              <td class="text-center">
+                <button class="btn btn-sm btn-outline-primary py-0 px-2" type="button" data-bs-toggle="collapse" data-bs-target="#expCollapse_{{ forloop.counter }}" aria-expanded="false">
+                  Details <i class="fas fa-chevron-down ms-1" style="font-size: 0.7rem;"></i>
+                </button>
+              </td>
+            </tr>
+
+            <!-- Collapsible Detailed Breakdown Row -->
+            <tr class="collapse bg-light" id="expCollapse_{{ forloop.counter }}">
+              <td colspan="9" class="p-3 text-start">
+                <div class="sub-expense-box shadow-sm">
+                  <div class="d-flex justify-content-between align-items-center mb-2 border-bottom pb-1">
+                    <strong class="text-dark small">
+                      <i class="fas fa-receipt text-warning me-1"></i> Expense Breakdown for {{ r.firmname }}
+                    </strong>
+                    <span class="badge bg-warning text-dark">Total: ₹{{ r.total_expenses|floatformat:2 }}</span>
+                  </div>
+                  <div class="row g-2 text-center">
+                    <div class="col-md-2 col-4">
+                      <div class="p-2 border rounded bg-white">
+                        <small class="text-muted d-block" style="font-size:0.7rem;">Batav Amt</small>
+                        <span class="fw-bold text-dark">₹{{ r.exp_batav|floatformat:2 }}</span>
+                      </div>
+                    </div>
+                    <div class="col-md-2 col-4">
+                      <div class="p-2 border rounded bg-white">
+                        <small class="text-muted d-block" style="font-size:0.7rem;">Bora Amt</small>
+                        <span class="fw-bold text-dark">₹{{ r.exp_bora|floatformat:2 }}</span>
+                      </div>
+                    </div>
+                    <div class="col-md-2 col-4">
+                      <div class="p-2 border rounded bg-white">
+                        <small class="text-muted d-block" style="font-size:0.7rem;">Dalali (DR)</small>
+                        <span class="fw-bold text-dark">₹{{ r.exp_dalali|floatformat:2 }}</span>
+                      </div>
+                    </div>
+                    <div class="col-md-3 col-6">
+                      <div class="p-2 border rounded bg-white">
+                        <small class="text-muted d-block" style="font-size:0.7rem;">Per Lot QI Expenses</small>
+                        <span class="fw-bold text-dark">₹{{ r.exp_qi|floatformat:2 }}</span>
+                      </div>
+                    </div>
+                    <div class="col-md-3 col-6">
+                      <div class="p-2 border rounded bg-white">
+                        <small class="text-muted d-block" style="font-size:0.7rem;">Other Charges</small>
+                        <span class="fw-bold text-dark">₹{{ r.exp_other|floatformat:2 }}</span>
+                      </div>
+                    </div>
+                  </div>
+
+                  <!-- Quick Links to Filter Other Reports for this firm -->
+                  <div class="mt-2 pt-2 border-top d-flex justify-content-end gap-2">
+                    <a href="{% url 'sale_report' %}?firm={{ r.firm.pk }}&start_date={{ from_date }}&end_date={{ to_date }}" 
+                       class="btn btn-outline-success btn-sm py-0 px-2" style="font-size:0.75rem;">
+                      <i class="fas fa-chart-line me-1"></i> View Sales
+                    </a>
+                    <a href="{% url 'purchase_report' %}?firm={{ r.firm.pk }}&start_date={{ from_date }}&end_date={{ to_date }}" 
+                       class="btn btn-outline-danger btn-sm py-0 px-2" style="font-size:0.75rem;">
+                      <i class="fas fa-shopping-cart me-1"></i> View Purchases
+                    </a>
+                  </div>
+                </div>
+              </td>
+            </tr>
+          {% empty %}
+            <tr>
+              <td colspan="9" class="text-center py-4 text-muted">
+                <i class="fas fa-folder-open fa-2x mb-2 text-secondary d-block"></i>
+                No records found matching the specified date or firm criteria.
+              </td>
+            </tr>
+          {% endfor %}
+        </tbody>
+        <tfoot class="table-secondary fw-bold border-top border-2 text-dark">
+          <tr>
+            <td class="text-start">TOTAL ACROSS FIRMS</td>
+            <td class="text-success">₹{{ grand_totals.sale_net_amt|floatformat:2 }}</td>
+            <td class="text-danger">₹{{ grand_totals.purchase_net_amt|floatformat:2 }}</td>
+            <td style="color:#fd7e14 !important;">₹{{ grand_totals.total_expenses|floatformat:2 }}</td>
+            <td>₹{{ grand_totals.jama_total|floatformat:2 }}</td>
+            <td>₹{{ grand_totals.naame_total|floatformat:2 }}</td>
+            <td class="{% if grand_totals.voucher_net >= 0 %}text-success{% else %}text-danger{% endif %}">
+              ₹{{ grand_totals.voucher_net|floatformat:2 }}
+            </td>
+            <td class="{% if grand_totals.net_business_turnover >= 0 %}text-primary{% else %}text-danger{% endif %}">
+              ₹{{ grand_totals.net_business_turnover|floatformat:2 }}
+            </td>
+            <td class="text-center">—</td>
+          </tr>
+        </tfoot>
+      </table>
+    </div>
+  </div>
+</div>
+{% endblock %}
