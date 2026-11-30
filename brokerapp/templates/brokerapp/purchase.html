@@ -351,7 +351,7 @@
                     <!-- Remark Input Area -->
                     <div>
                         <label for="remark" class="form-label mb-1 small fw-bold text-muted">Remark</label>
-                        <textarea id="remark" name="remark" class="form-control form-control-sm" rows="2"
+                        <textarea id="remark" name="remark" data-next="#batavpercent" class="form-control form-control-sm" rows="2"
                             placeholder="Enter invoice remark / details">{{ purchase.remark|default:'' }}</textarea>
                     </div>
                 </div>
@@ -534,11 +534,13 @@
 
     function onAmountInput() {
         isAmountManuallyEdited = true;
+        updateSummary();
     }
 
     function onRateInput() {
         isAmountManuallyEdited = false;
         computeQtyAndAmountAndUpdateUI();
+        updateSummary();
     }
 
     // Toggle Bora rate/amt input fields based on Return vs Purchase
@@ -575,6 +577,7 @@
         if (boDisp) boDisp.value = bora;
 
         computeQtyAndAmountAndUpdateUI();
+        updateSummary();
     }
 
     function onBnInput() {
@@ -707,6 +710,7 @@
         const qty = getFloat('qty');
         setVal('row2_netwt', qty);
         computeAmountFromQtyAndRate(qty);
+        updateSummary();
     }
 
     /* When Min Wt (Party Wt) / Bora Wt are changed */
@@ -1107,29 +1111,6 @@
         if (removeBtn) removeBtn.style.display = '';
         if (cancelBtn) cancelBtn.style.display = '';
 
-        onItemSelectionChange();
-    }
-        setVal('tbwt_return_display', it.tbwt || 0);
-        setVal('row2_borawt', it.tbwt || 0);
-        setVal('partywt', it.partywt);
-        setVal('millwt', it.millwt);
-        setVal('diffwt', it.diffwt);
-        setVal('row2_netwt', it.qty);
-        setVal('qty', it.qty);
-        setVal('rate', it.rate);
-        setVal('lineAmount', it.amt);
-        setVal('frkwt', it.frkwt || 0);
-        document.getElementById('lotno').value = it.lotno || '';
-
-        lastCalculatedQty = Number(it.qty) || 0;
-        lastCalculatedRate = Number(it.rate) || 0;
-        isAmountManuallyEdited = true;
-
-        const btn = document.getElementById('addItemBtn');
-        if (btn) {
-            btn.textContent = 'Update Item';
-            btn.classList.replace('btn-success', 'btn-primary');
-        }
         onItemSelectionChange();
     }
 

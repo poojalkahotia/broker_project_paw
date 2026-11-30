@@ -172,7 +172,18 @@
             theme: 'bootstrap-5',
             placeholder: $(this).find('option:first').text() || 'Type to search...',
             allowClear: false,
+            selectOnClose: true,
             width: '100%'
+          });
+
+          // When Select2 closes or selects via Enter, navigate to next field in sequence
+          $(this).on('select2:select', function(e) {
+            const selectEl = this;
+            setTimeout(function() {
+              if (window.__triggerNextFromField) {
+                window.__triggerNextFromField(selectEl);
+              }
+            }, 50);
           });
         }
       });
@@ -210,6 +221,9 @@
     if (!el) return false;
     if (el.type === 'hidden') return false;
     if (el.disabled) return false;
+    // Don't intercept Enter inside Select2's search input or dropdown container
+    if (el.classList && el.classList.contains('select2-search__field')) return false;
+    if (el.closest && el.closest('.select2-container')) return false;
     // not visible
     if (el.offsetParent === null && el.getAttribute('aria-hidden') !== 'false') return false;
     // explicit skip markers
@@ -229,12 +243,69 @@
     return (el.tagName === 'INPUT' || el.tagName === 'SELECT' || el.tagName === 'TEXTAREA' || el.hasAttribute('tabindex'));
   }
 
+  // helper to trigger next field navigation from an element (used by Select2 select/close)
+  window.__triggerNextFromField = function(el) {
+    if (!el) return;
+    try {
+      const nxtAttr = el.getAttribute && el.getAttribute('data-next');
+      if (nxtAttr) {
+        const tgt = document.querySelector(nxtAttr);
+        if (tgt && !tgt.disabled && tgt.offsetParent !== null) {
+          safeFocus(tgt);
+          return;
+        }
+      }
+    } catch(err){}
+
+    const form = el.form || el.closest('form');
+    if (!form) return;
+
+    const allFocusable = Array.from(form.querySelectorAll('input, select, textarea, button, [tabindex]'))
+      .filter(x => x && x.type !== 'hidden' && !x.disabled);
+    const manual = allFocusable.filter(isManualField);
+    if (manual.length === 0) return;
+
+    let currentIndex = manual.indexOf(el);
+    if (currentIndex === -1) {
+      const pos = allFocusable.indexOf(el);
+      if (pos !== -1) {
+        currentIndex = manual.findIndex(m => allFocusable.indexOf(m) > pos);
+      }
+    }
+
+    let nextField = null;
+    if (currentIndex >= 0 && currentIndex < manual.length - 1) {
+      nextField = manual[currentIndex + 1];
+    } else {
+      const pos = allFocusable.indexOf(el);
+      for (let i = pos + 1; i < allFocusable.length; i++) {
+        if (isManualField(allFocusable[i])) { nextField = allFocusable[i]; break; }
+      }
+    }
+
+    if (nextField) {
+      // If nextField is a Select2 dropdown, open it or focus its container
+      if ($(nextField).hasClass('select2-hidden-accessible')) {
+        $(nextField).select2('open');
+      } else {
+        safeFocus(nextField);
+        if (typeof nextField.select === 'function' && (nextField.tagName === 'INPUT' || nextField.tagName === 'TEXTAREA')) {
+          try { nextField.select(); } catch(e){}
+        }
+      }
+    }
+  };
+
   // main enter-capture handler
   function enterCapture(e){
     if (e.key !== 'Enter') return;
 
     const el = e.target || document.activeElement;
     if (!el) return;
+
+    // Do NOT capture Enter if inside a Select2 search box or Select2 dropdown (let Select2 process Enter to select the item)
+    if (el.classList && el.classList.contains('select2-search__field')) return;
+    if (el.closest && el.closest('.select2-container')) return;
 
     // ✅ Skip specific IDs where Enter should behave normally (you can add more IDs)
     const skipIds = ['invno', 'saveBtn', 'addItemBtn'];
