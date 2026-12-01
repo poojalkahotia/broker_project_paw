@@ -572,17 +572,32 @@
       document.getElementById('jama_through').value = '';
       document.getElementById('jama_remark').value = ''; 
       const jf = document.getElementById('jama_firm');
-      if (jf) jf.value = '';
+      if (jf) {
+        jf.value = '';
+        if (window.jQuery && $(jf).hasClass('select2-hidden-accessible')) { $(jf).val('').trigger('change.select2'); }
+      }
       const mode = getEntryMode();
       if (mode === 'party' && partySelectTop && partySelectTop.value) {
         document.getElementById('jama_party').value = partySelectTop.value;
         document.getElementById('jama_broker').value = '';
+        if (window.jQuery) {
+          $('#jama_party').val(partySelectTop.value).trigger('change.select2');
+          $('#jama_broker').val('').trigger('change.select2');
+        }
       } else if (mode === 'broker' && brokerSelectTop && brokerSelectTop.value) {
         document.getElementById('jama_broker').value = brokerSelectTop.value;
         document.getElementById('jama_party').value = '';
+        if (window.jQuery) {
+          $('#jama_broker').val(brokerSelectTop.value).trigger('change.select2');
+          $('#jama_party').val('').trigger('change.select2');
+        }
       } else {
         document.getElementById('jama_party').value = '';
         document.getElementById('jama_broker').value = '';
+        if (window.jQuery) {
+          $('#jama_party').val('').trigger('change.select2');
+          $('#jama_broker').val('').trigger('change.select2');
+        }
       }
     }
 
@@ -591,17 +606,32 @@
       document.getElementById('naame_through').value = '';
       document.getElementById('naame_remark').value = ''; 
       const nf = document.getElementById('naame_firm');
-      if (nf) nf.value = '';
+      if (nf) {
+        nf.value = '';
+        if (window.jQuery && $(nf).hasClass('select2-hidden-accessible')) { $(nf).val('').trigger('change.select2'); }
+      }
       const mode = getEntryMode();
       if (mode === 'party' && partySelectTop && partySelectTop.value) {
         document.getElementById('naame_party').value = partySelectTop.value;
         document.getElementById('naame_broker').value = '';
+        if (window.jQuery) {
+          $('#naame_party').val(partySelectTop.value).trigger('change.select2');
+          $('#naame_broker').val('').trigger('change.select2');
+        }
       } else if (mode === 'broker' && brokerSelectTop && brokerSelectTop.value) {
         document.getElementById('naame_broker').value = brokerSelectTop.value;
         document.getElementById('naame_party').value = '';
+        if (window.jQuery) {
+          $('#naame_broker').val(brokerSelectTop.value).trigger('change.select2');
+          $('#naame_party').val('').trigger('change.select2');
+        }
       } else {
         document.getElementById('naame_party').value = '';
         document.getElementById('naame_broker').value = '';
+        if (window.jQuery) {
+          $('#naame_party').val('').trigger('change.select2');
+          $('#naame_broker').val('').trigger('change.select2');
+        }
       }
     }
     const ICON_PLUS = '<i class="bi bi-plus-lg"></i> Add';
@@ -901,6 +931,11 @@
         document.getElementById('jama_broker').value = brokerVal;
         const firmTextJ = tr.children[4].textContent.trim();
         Array.from(document.getElementById('jama_firm').options).forEach(opt => { opt.selected = (opt.text === firmTextJ); });
+        if (window.jQuery) {
+          $('#jama_party').val(partyVal).trigger('change.select2');
+          $('#jama_broker').val(brokerVal).trigger('change.select2');
+          $('#jama_firm').trigger('change.select2');
+        }
         document.getElementById('jama_through').value = tr.children[5].textContent.trim() || '';
         document.getElementById('jama_remark').value = tr.children[6].textContent.trim() || '';
         setUpdateMode('jama_add_btn', 'jama_cancel_btn');
@@ -921,6 +956,11 @@
         document.getElementById('naame_broker').value = brokerVal;
         const firmTextN = tr.children[4].textContent.trim();
         Array.from(document.getElementById('naame_firm').options).forEach(opt => { opt.selected = (opt.text === firmTextN); });
+        if (window.jQuery) {
+          $('#naame_party').val(partyVal).trigger('change.select2');
+          $('#naame_broker').val(brokerVal).trigger('change.select2');
+          $('#naame_firm').trigger('change.select2');
+        }
         document.getElementById('naame_through').value = tr.children[5].textContent.trim() || '';
         document.getElementById('naame_remark').value = tr.children[6].textContent.trim() || '';
         setUpdateMode('naame_add_btn', 'naame_cancel_btn');

@@ -414,6 +414,20 @@
                         </div>
                     </div>
 
+                    <!-- Dalali Party -->
+                    <div class="d-flex justify-content-between align-items-center mb-2">
+                        <span class="fw-semibold text-secondary summary-label">Dalali Party (-):</span>
+                        <div class="d-flex justify-content-end align-items-center flex-grow-1 gap-2">
+                            <div class="input-group input-group-sm summary-field-left">
+                                <span class="input-group-text">Dr</span>
+                                <input type="number" step="any" id="dr_party" name="dr_party" class="form-control text-end"
+                                    value="{{ purchase.dr_party|default_if_none:'' }}" placeholder="0.00">
+                            </div>
+                            <input type="number" step="any" id="dramt_party" name="dramt_party" class="form-control form-control-sm text-end summary-field-right"
+                                readonly value="{{ purchase.dramt_party|default_if_none:'' }}">
+                        </div>
+                    </div>
+
                     <!-- Per Lot Expenses -->
                     <div class="d-flex justify-content-between align-items-center mb-2">
                         <span class="fw-semibold text-secondary summary-label">Per Lot Expenses:</span>
@@ -832,6 +846,10 @@
         const drPerUnit = Math.abs(getFloat('dr'));   // Rs per quintal
         const dramt = Math.abs(drPerUnit * totalQty / 100);
 
+        /* === Dalali Party (Party's Dalali Contribution — deducted from Purchase) === */
+        const drPartyPerUnit = Math.abs(getFloat('dr_party'));
+        const dramt_party = Math.abs(drPartyPerUnit * totalQty / 100);
+
         /* === QI & Other === */
         const qiAmt = Math.abs(getFloat('qi_total'));   // stored money
         const otherAmt = Math.abs(getFloat('other'));   // stored money
@@ -841,12 +859,13 @@
         const advanceSign = document.getElementById('advance_sign') ? document.getElementById('advance_sign').value : '-';
         const advanceFactor = advanceSign === '+' ? 1 : -1;
 
-        /* === FINAL TOTAL (In Purchase: Batav is deducted - batavamt, Dalali is added + dramt) === */
+        /* === FINAL TOTAL (In Purchase: Batav is deducted - batavamt, Dalali is added + dramt, Dalali Party is deducted - dramt_party) === */
         const finalAmt =
             totalamt
             + totalBoraAmt
             - batavamt
             + dramt
+            - dramt_party
             - qiAmt
             + (otherAmt * otherFactor);
 
@@ -855,6 +874,7 @@
         setVal('summary_bora_amt', totalBoraAmt);
         setVal('batavamt', batavamt);
         setVal('dramt', dramt); // ₹
+        setVal('dramt_party', dramt_party); // ₹
         setVal('total', finalAmt);
 
         const netAfterAdv = finalAmt + (advance * advanceFactor);
@@ -1277,7 +1297,7 @@
             'invno', 'invdate', 'awakno', 'vehicleno', 'party', 'broker', 'firm', 'rst_no',
             'itemSelect', 'lotno', 'bora', 'bora_wt_per_unit', 'bn_rate', 'bo_rate',
             'partywt', 'qty', 'rate', 'lineAmount',
-            'remark', 'batavpercent', 'dr', 'qi_per', 'other', 'advance'
+            'remark', 'batavpercent', 'dr', 'dr_party', 'qi_per', 'other', 'advance'
         ];
 
         document.querySelectorAll('input, select, textarea').forEach(el => {
@@ -1326,8 +1346,8 @@
             }
         });
 
-        // Live summary updates (Batav, Dalali, QI, Other, Advance)
-        ['batavpercent', 'dr', 'qi_total', 'other', 'advance'].forEach(id => {
+        // Live summary updates (Batav, Dalali, Dalali Party, QI, Other, Advance)
+        ['batavpercent', 'dr', 'dr_party', 'qi_total', 'other', 'advance'].forEach(id => {
             const el = document.getElementById(id);
             if (el) {
                 el.addEventListener('input', function () {

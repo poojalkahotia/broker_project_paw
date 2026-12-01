@@ -2332,6 +2332,8 @@ def render_purchase_form_with_preserved_data(request, post_data, error_msg, invn
             self.batavamt = to_decimal(post_data.get("batavamt", 0))
             self.dr = to_decimal(post_data.get("dr", 0))
             self.dramt = to_decimal(post_data.get("dramt", 0))
+            self.dr_party = to_decimal(post_data.get("dr_party", 0))
+            self.dramt_party = to_decimal(post_data.get("dramt_party", 0))
             self.qi = to_decimal(post_data.get("qi", 0))
             self.other = to_decimal(post_data.get("other", 0))
             self.other_sign = post_data.get("other_sign", "-")
@@ -2421,6 +2423,8 @@ def save_purchase(request):
 
         dr = to_decimal(request.POST.get("dr", 0))
         dramt = abs(to_decimal(request.POST.get("dramt", 0)))
+        dr_party = to_decimal(request.POST.get("dr_party", 0))
+        dramt_party = abs(to_decimal(request.POST.get("dramt_party", 0)))
         
         bora_amt = to_decimal(request.POST.get("bora_amt", 0))
         qi = to_decimal(request.POST.get("qi", 0))
@@ -2429,11 +2433,11 @@ def save_purchase(request):
         advance = to_decimal(request.POST.get("advance", 0))
         advance_sign = request.POST.get("advance_sign", "-")
 
-        # In Purchase: Batav is deducted (- batavamt) & Dalali is added (+ dramt)
+        # In Purchase: Batav is deducted (- batavamt), Dalali is added (+ dramt), Dalali Party is deducted (- dramt_party)
         if other_sign == "+":
-            total = (total_amt + bora_amt - batavamt + dramt - qi + other).quantize(Decimal("0.01"))
+            total = (total_amt + bora_amt - batavamt + dramt - dramt_party - qi + other).quantize(Decimal("0.01"))
         else:
-            total = (total_amt + bora_amt - batavamt + dramt - qi - other).quantize(Decimal("0.01"))
+            total = (total_amt + bora_amt - batavamt + dramt - dramt_party - qi - other).quantize(Decimal("0.01"))
 
         if advance_sign == "+":
             netamt = (total + advance).quantize(Decimal("0.01"))
@@ -2478,6 +2482,8 @@ def save_purchase(request):
             
             dr=dr,
             dramt=dramt,
+            dr_party=dr_party,
+            dramt_party=dramt_party,
             
             qi=qi,
             other=other,
@@ -2629,6 +2635,7 @@ def save_purchase(request):
                         ("Total Amount",    purchase.totalamt),
                         (f"Batav ({purchase.batavpercent:.2f}%)", purchase.batavamt),
                         (f"Dr ({purchase.dr:.2f}%)", purchase.dramt),
+                        (f"Dalali Party ({purchase.dr_party:.2f}%) (-)", purchase.dramt_party),
                         ("QI + Other",      purchase.qi + purchase.other),
                         ("Advance",         purchase.advance),
                         ("Net Amount",      purchase.netamt),
@@ -2741,6 +2748,8 @@ def update_purchase(request, invno):
 
         dr = to_decimal(request.POST.get("dr", 0))
         dramt = abs(to_decimal(request.POST.get("dramt", 0)))
+        dr_party = to_decimal(request.POST.get("dr_party", 0))
+        dramt_party = abs(to_decimal(request.POST.get("dramt_party", 0)))
         
 
         bora_amt = to_decimal(request.POST.get("bora_amt", 0))
@@ -2750,11 +2759,11 @@ def update_purchase(request, invno):
         advance = to_decimal(request.POST.get("advance", 0))
         advance_sign = request.POST.get("advance_sign", "-")
 
-        # In Purchase: Batav is deducted (- batavamt) & Dalali is added (+ dramt)
+        # In Purchase: Batav is deducted (- batavamt), Dalali is added (+ dramt), Dalali Party is deducted (- dramt_party)
         if other_sign == "+":
-            total = (total_amt + bora_amt - batavamt + dramt - qi + other).quantize(Decimal("0.01"))
+            total = (total_amt + bora_amt - batavamt + dramt - dramt_party - qi + other).quantize(Decimal("0.01"))
         else:
-            total = (total_amt + bora_amt - batavamt + dramt - qi - other).quantize(Decimal("0.01"))
+            total = (total_amt + bora_amt - batavamt + dramt - dramt_party - qi - other).quantize(Decimal("0.01"))
 
         if advance_sign == "+":
             netamt = (total + advance).quantize(Decimal("0.01"))
@@ -2796,6 +2805,8 @@ def update_purchase(request, invno):
 
         purchase.dr = dr
         purchase.dramt = dramt
+        purchase.dr_party = dr_party
+        purchase.dramt_party = dramt_party
         purchase.qi = qi
         purchase.other = other
         purchase.other_sign = other_sign
@@ -2939,6 +2950,7 @@ def update_purchase(request, invno):
                         ("Total", purchase.totalamt),
                         (f"Batav {purchase.batavpercent}%", purchase.batavamt),
                         (f"DR {purchase.dr}%", purchase.dramt),
+                        (f"Dalali Party {purchase.dr_party}% (-)", purchase.dramt_party),
                         ("QI + Other", purchase.qi + purchase.other),
                         ("Advance", purchase.advance),
                         ("Net Amount", purchase.netamt),
@@ -3699,6 +3711,9 @@ def purchase_invoice_pdf(request, invno):
     dr_val = getattr(purchase, 'dramt', 0) or 0
     if dr_val:
         lines.append((f"Dalali ({purchase.dr:.2f}/Q) (+)", f"{dr_val:.2f}"))
+    dr_party_val = getattr(purchase, 'dramt_party', 0) or 0
+    if dr_party_val:
+        lines.append((f"Dalali Party ({purchase.dr_party:.2f}/Q) (-)", f"{dr_party_val:.2f}"))
     qi_val = getattr(purchase, 'qi', 0) or 0
     if qi_val:
         lines.append(("Per Lot Expenses (-)", f"{qi_val:.2f}"))
@@ -7034,6 +7049,8 @@ class PartyStatementView(TemplateView):
                         if getattr(master, "dramt", 0):
                             sign_str = "(-)" if is_sale else "(+)"
                             ded_lines.append((f"Dalali ({master.dr:.2f}/Q) {sign_str}", f"{master.dramt:.2f}"))
+                        if not is_sale and getattr(master, "dramt_party", 0):
+                            ded_lines.append((f"Dalali Party ({master.dr_party:.2f}/Q) (-)", f"{master.dramt_party:.2f}"))
                         if getattr(master, "qi", 0):
                             ded_lines.append(("Per Lot Expenses (-)", f"{master.qi:.2f}"))
                         if getattr(master, "other", 0):
@@ -7489,6 +7506,8 @@ class BrokerStatementView(TemplateView):
                         if getattr(master, "dramt", 0):
                             sign_str = "(-)" if is_sale else "(+)"
                             ded_lines.append((f"Dalali ({master.dr:.2f}/Q) {sign_str}", f"{master.dramt:.2f}"))
+                        if not is_sale and getattr(master, "dramt_party", 0):
+                            ded_lines.append((f"Dalali Party ({master.dr_party:.2f}/Q) (-)", f"{master.dramt_party:.2f}"))
                         if getattr(master, "qi", 0):
                             ded_lines.append(("Per Lot Expenses (-)", f"{master.qi:.2f}"))
                         if getattr(master, "other", 0):
@@ -8039,6 +8058,7 @@ def get_firm_summary_data(request):
             batav=Sum("batavamt"),
             bora=Sum("bora_amt"),
             dalali=Sum("dramt"),
+            dalali_party=Sum("dramt_party"),
             qi=Sum("qi"),
             other=Sum("other"),
         )
@@ -8066,7 +8086,7 @@ def get_firm_summary_data(request):
         p_net = p_agg["net_amt"] or Decimal("0.00")
         p_batav = p_agg["batav"] or Decimal("0.00")
         p_bora = p_agg["bora"] or Decimal("0.00")
-        p_dalali = p_agg["dalali"] or Decimal("0.00")
+        p_dalali = (p_agg["dalali"] or Decimal("0.00")) + (p_agg["dalali_party"] or Decimal("0.00"))
         p_qi = p_agg["qi"] or Decimal("0.00")
         p_other = p_agg["other"] or Decimal("0.00")
 

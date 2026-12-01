@@ -697,4 +697,95 @@ class DalaliAndBoraCalculationTests(TestCase):
         self.assertIn("spreadsheetml.sheet", resp_excel["Content-Type"])
         self.assertTrue(len(resp_excel.content) > 500)
 
+    def test_purchase_dalali_party_deducted_and_pdf(self):
+        """
+        Verify Dalali Party (dr_party / dramt_party) in Purchase is deducted (-)
+        unlike existing Dalali (dr / dramt) which is added (+), across save, update, UI, and PDF.
+        """
+        items_payload = [
+            {
+                "item_id": self.item.pk,
+                "item_name": self.item.item_name,
+                "bora": 100,
+                "bora_type": "RETURN",
+                "bora_rate": 0,
+                "bora_amt": 0,
+                "bn": 0,
+                "bnwt": 0,
+                "bo": 100,
+                "bowt": 0,
+                "tbwt": 0,
+                "partywt": 100,
+                "millwt": 100,
+                "frkwt": 100,
+                "qty": 100,
+                "rate": 2000,
+                "amt": 2000.00,
+                "diffwt": 0,
+                "lotno": "",
+            }
+        ]
+        post_data = {
+            "invno": 2099,
+            "serial_no": "P-2099",
+            "invdate": str(date.today()),
+            "awakno": "AWK-DP1",
+            "rst_no": "RST-DP1",
+            "party": self.party.pk,
+            "broker": self.broker.pk,
+            "firm": self.firm.pk,
+            "vehicleno": "CG04-1234",
+            "items_json": json.dumps(items_payload),
+            "bora_amt": "0.00",
+            "batavpercent": "1.00",
+            "batavamt": "20.00",
+            "dr": "5.00",
+            "dramt": "5.00",
+            "dr_party": "2.00",
+            "dramt_party": "2.00",
+            "qi": "10.00",
+            "other": "15.00",
+            "other_sign": "-",
+            "advance": "100.00",
+            "advance_sign": "-",
+            "remark": "Test Dalali Party",
+        }
+        resp = self.client.post("/purchase/save/", post_data)
+        self.assertEqual(resp.status_code, 302)
+
+        purchase = PurchaseMaster.objects.get(invno=2099)
+        self.assertEqual(purchase.dr, Decimal("5.00"))
+        self.assertEqual(purchase.dramt, Decimal("5.00"))
+        self.assertEqual(purchase.dr_party, Decimal("2.00"))
+        self.assertEqual(purchase.dramt_party, Decimal("2.00"))
+        # Total = 2000 + 0 - 20 + 5 - 2 - 10 - 15 = 1958.00
+        self.assertEqual(purchase.total, Decimal("1958.00"))
+        # Net = 1958 - 100 = 1858.00
+        self.assertEqual(purchase.netamt, Decimal("1858.00"))
+
+        # Check Purchase edit page renders dr_party & dramt_party
+        resp_edit = self.client.get(f"/purchase/{purchase.invno}/")
+        self.assertEqual(resp_edit.status_code, 200)
+        self.assertContains(resp_edit, 'id="dr_party"')
+        self.assertContains(resp_edit, 'id="dramt_party"')
+
+        # Check Purchase update endpoint updates dr_party & dramt_party
+        post_data["dr_party"] = "3.00"
+        post_data["dramt_party"] = "3.00"
+        resp_upd = self.client.post(f"/purchase/update/{purchase.invno}/", post_data)
+        self.assertEqual(resp_upd.status_code, 302)
+        purchase.refresh_from_db()
+        self.assertEqual(purchase.dr_party, Decimal("3.00"))
+        self.assertEqual(purchase.dramt_party, Decimal("3.00"))
+        # Total = 2000 - 20 + 5 - 3 - 10 - 15 = 1957.00
+        self.assertEqual(purchase.total, Decimal("1957.00"))
+        self.assertEqual(purchase.netamt, Decimal("1857.00"))
+
+        # Check Purchase Invoice PDF generation with dramt_party > 0
+        resp_pdf = self.client.get(f"/purchase/invoice/{purchase.invno}/pdf/")
+        self.assertEqual(resp_pdf.status_code, 200)
+        self.assertEqual(resp_pdf["Content-Type"], "application/pdf")
+        self.assertTrue(len(resp_pdf.content) > 500)
+
+
 

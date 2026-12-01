@@ -188,6 +188,8 @@ class PurchaseMaster(models.Model):
 
     dr = models.DecimalField(max_digits=12, decimal_places=2, default=0)
     dramt = models.DecimalField(max_digits=12, decimal_places=2, default=0)
+    dr_party = models.DecimalField(max_digits=12, decimal_places=2, default=0)
+    dramt_party = models.DecimalField(max_digits=12, decimal_places=2, default=0)
     
     # NEW QI field
     qi = models.DecimalField(max_digits=12, decimal_places=2, default=0)

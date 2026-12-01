@@ -156,6 +156,12 @@
                   <span>{{ master.dramt|floatformat:2 }}</span>
                 </div>
                 {% endif %}
+                {% if etype != 'sale' and master.dramt_party %}
+                <div class="d-flex justify-content-between py-1 border-bottom">
+                  <span>Dalali Party ({{ master.dr_party|floatformat:2 }}/Q) (-):</span>
+                  <span>{{ master.dramt_party|floatformat:2 }}</span>
+                </div>
+                {% endif %}
                 {% if master.qi %}
                 <div class="d-flex justify-content-between py-1 border-bottom">
                   <span>QI (-):</span>

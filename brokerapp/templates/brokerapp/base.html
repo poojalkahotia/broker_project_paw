@@ -166,7 +166,7 @@
   $(document).ready(function() {
     // Enable searchable Select2 on all party, broker, firm, and item dropdowns
     function initSelect2() {
-      $('select#party, select#broker, select#firm, select#itemSelect, select#entity_party, select#entity_broker, select#broker-select, select#party-select, select#party-filter, select#firm-filter, select[name="party"], select[name="broker"], select[name="firm"], select[name="item"], select.searchable-select').each(function() {
+      $('select#party, select#broker, select#firm, select#itemSelect, select#entity_party, select#entity_broker, select#jama_party, select#jama_broker, select#jama_firm, select#naame_party, select#naame_broker, select#naame_firm, select#broker-select, select#party-select, select#party-filter, select#firm-filter, select[name="party"], select[name="broker"], select[name="firm"], select[name="item"], select.searchable-select').each(function() {
         if (!$(this).hasClass("select2-hidden-accessible")) {
           $(this).select2({
             theme: 'bootstrap-5',

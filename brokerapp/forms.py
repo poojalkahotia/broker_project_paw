@@ -304,7 +304,7 @@ class PurchaseMasterForm(BlankZeroModelForm):
             'invno', 'invdate', 'awakno',
             'party', 'broker', 'extra', 'vehicleno',
             'totalamt', 'batavpercent', 'batavamt', 
-            'dr', 'dramt', 'qi', 'other', 'total',
+            'dr', 'dramt', 'dr_party', 'dramt_party', 'qi', 'other', 'total',
             'advance', 'netamt', 'remark'
         ]
         widgets = {
@@ -320,6 +320,8 @@ class PurchaseMasterForm(BlankZeroModelForm):
 
             'dr': forms.NumberInput(attrs={'class': 'form-control'}),
             'dramt': forms.NumberInput(attrs={'class': 'form-control'}),
+            'dr_party': forms.NumberInput(attrs={'class': 'form-control'}),
+            'dramt_party': forms.NumberInput(attrs={'class': 'form-control'}),
             
             'qi': forms.NumberInput(attrs={'class': 'form-control'}),
             'other': forms.NumberInput(attrs={'class': 'form-control'}),
