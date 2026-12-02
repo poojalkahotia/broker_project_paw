@@ -28,16 +28,6 @@
                    placeholder="Awak / Jawak No">
           </div>
 
-          <!-- S. No. -->
-          <div class="col-auto" style="min-width:140px;">
-            <label class="form-label mb-1">S. No.</label>
-            <input type="text"
-                   name="sno"
-                   class="form-control form-control-sm"
-                   value="{{ request.GET.sno|default_if_none:'' }}"
-                   placeholder="S. No.">
-          </div>
-
           <!-- Party -->
           <div class="col-auto" style="min-width:200px;">
             <label class="form-label mb-1">Party</label>
@@ -91,7 +81,6 @@
             <thead class="table-light">
               <tr>
                 <th>Awak/Jawak No</th>
-                <th>S. No.</th>
                 <th>Inv No</th>
                 <th>Date</th>
                 <th>Party Name</th>
@@ -106,7 +95,6 @@
               {% for p in purchases %}
               <tr>
                 <td>{{ p.purchasemaster.awakno|default:p.purchasemaster.extra|default:"—" }}</td>
-                <td>{{ p.purchasemaster.serial_no|default:"—" }}</td>
                 <td>{{ p.purchasemaster.invno }}</td>
                 <td>{{ p.purchasemaster.invdate|date:"d-m-Y" }}</td>
                 <td>{{ p.purchasemaster.party.partyname }}</td>

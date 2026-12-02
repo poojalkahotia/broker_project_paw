@@ -676,6 +676,8 @@ def save_sale(request):
                     messages.warning(request, f"Sale saved but invoice email not sent: {e}")
 
         messages.success(request, "Sale entry saved successfully!")
+        if request.POST.get("save_action") == "save_and_print":
+            return redirect("sale_invoice_pdf", invno=sale.invno)
         next_url = request.POST.get("next") or request.GET.get("next")
         if next_url:
             return redirect(next_url)
@@ -973,6 +975,8 @@ def update_sale(request, invno):
                     messages.warning(request, f"Invoice email not sent: {e}")
 
         messages.success(request, "Sale entry updated successfully!")
+        if request.POST.get("save_action") == "save_and_print":
+            return redirect("sale_invoice_pdf", invno=sale.invno)
         next_url = request.POST.get("next") or request.GET.get("next")
         if next_url:
             return redirect(next_url)
@@ -1544,13 +1548,9 @@ def sale_invoice_pdf(request, invno):
     pdf.set_font(font_name, "", 9)
     pdf.cell(24, 6, "Invoice No:", 0, 0)
     pdf.set_font(font_name, "B", 9)
-    pdf.cell(26, 6, str(sale.invno), 0, 0)
+    pdf.cell(66, 6, str(sale.invno), 0, 0)
     pdf.set_font(font_name, "", 9)
-    pdf.cell(16, 6, "S. No:", 0, 0)
-    pdf.set_font(font_name, "B", 9)
-    pdf.cell(26, 6, str(sale.serial_no or "-"), 0, 0)
-    pdf.set_font(font_name, "", 9)
-    pdf.cell(16, 6, "Date:", 0, 0)
+    pdf.cell(20, 6, "Date:", 0, 0)
     pdf.set_font(font_name, "B", 9)
     pdf.cell(0, 6, sale.invdate.strftime("%d-%m-%Y") if sale.invdate else "-", 0, 1)
 
@@ -2687,6 +2687,8 @@ def save_purchase(request):
                     messages.warning(request, f"Purchase saved but invoice email not sent: {e}")
 
         messages.success(request, "Purchase entry saved successfully!")
+        if request.POST.get("save_action") == "save_and_print":
+            return redirect("purchase_invoice_pdf", invno=purchase.invno)
         next_url = request.POST.get("next") or request.GET.get("next")
         if next_url:
             return redirect(next_url)
@@ -2991,6 +2993,8 @@ def update_purchase(request, invno):
                     messages.warning(request, f"Invoice updated but email not sent: {e}")
 
         messages.success(request, "Purchase entry updated successfully!")
+        if request.POST.get("save_action") == "save_and_print":
+            return redirect("purchase_invoice_pdf", invno=purchase.invno)
         next_url = request.POST.get("next") or request.GET.get("next")
         if next_url:
             return redirect(next_url)
@@ -3575,13 +3579,9 @@ def purchase_invoice_pdf(request, invno):
     pdf.set_font(font_name, "", 9)
     pdf.cell(24, 6, "Invoice No:", 0, 0)
     pdf.set_font(font_name, "B", 9)
-    pdf.cell(26, 6, str(purchase.invno), 0, 0)
+    pdf.cell(66, 6, str(purchase.invno), 0, 0)
     pdf.set_font(font_name, "", 9)
-    pdf.cell(16, 6, "S. No:", 0, 0)
-    pdf.set_font(font_name, "B", 9)
-    pdf.cell(26, 6, str(purchase.serial_no or "-"), 0, 0)
-    pdf.set_font(font_name, "", 9)
-    pdf.cell(16, 6, "Date:", 0, 0)
+    pdf.cell(20, 6, "Date:", 0, 0)
     pdf.set_font(font_name, "B", 9)
     pdf.cell(0, 6, purchase.invdate.strftime("%d-%m-%Y") if purchase.invdate else "-", 0, 1)
 
@@ -7000,7 +7000,7 @@ class PartyStatementView(TemplateView):
                         # Sauda Card Header Banner
                         pdf.set_fill_color(240, 240, 240)
                         pdf.set_font(font_name, "B", 9)
-                        pdf.cell(0, 6, f"[{label_type}] Inv No: {inv_val}  |  S. No: {sno_val}  |  Date: {date_val}  |  Firm: {firm_name}", border=1, ln=True, fill=True)
+                        pdf.cell(0, 6, f"[{label_type}] Inv No: {inv_val}  |  Date: {date_val}  |  Firm: {firm_name}", border=1, ln=True, fill=True)
 
                         pdf.set_font(font_name, "", 8)
                         meta_info = f"Broker: {broker_name}   |   Vehicle: {veh_val}   |   RST: {rst_val}"
@@ -7457,7 +7457,7 @@ class BrokerStatementView(TemplateView):
                         # Sauda Card Header Banner
                         pdf.set_fill_color(240, 240, 240)
                         pdf.set_font(font_name, "B", 9)
-                        pdf.cell(0, 6, f"[{label_type}] Inv No: {inv_val}  |  S. No: {sno_val}  |  Date: {date_val}  |  Firm: {firm_name}", border=1, ln=True, fill=True)
+                        pdf.cell(0, 6, f"[{label_type}] Inv No: {inv_val}  |  Date: {date_val}  |  Firm: {firm_name}", border=1, ln=True, fill=True)
 
                         pdf.set_font(font_name, "", 8)
                         meta_info = f"Party: {party_name}   |   Vehicle: {veh_val}   |   RST: {rst_val}"

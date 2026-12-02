@@ -230,11 +230,13 @@
                 value="{{ sauda.dramt|default:'0.00' }}">
             </div>
 
-            <!-- QI -->
+            <!-- Per Lot Expenses -->
             <div class="d-flex align-items-center justify-content-end mb-2">
-              <label class="form-label me-2 mb-0">QI Deduction (₹):</label>
-              <input type="number" step="any" id="qi" name="qi" class="form-control text-end w-50"
-                value="{{ sauda.qi|default:'0.00' }}" oninput="recalculateSummary()">
+              <label class="form-label me-2 mb-0">Per Lot Expenses (-):</label>
+              <input type="number" step="any" id="qi_per" name="qi_per" class="form-control text-end w-25 me-1"
+                placeholder="Per Lot" oninput="recalculateSummary()">
+              <input type="number" step="any" id="qi" name="qi" class="form-control text-end w-25" readonly
+                value="{{ sauda.qi|default:'0.00' }}">
             </div>
 
             <!-- Other -->
@@ -430,7 +432,15 @@
     const dramt = (totalWeight * dr) / 100;
     setVal('dramt', dramt);
 
-    const qi = getFloat('qi');
+    // Per Lot Expenses: qi_per * number of delivery parts (minimum 1 if qi_per entered)
+    const qiPerEl = document.getElementById('qi_per');
+    const qiPer = getFloat('qi_per');
+    let qi = getFloat('qi');
+    if (qiPerEl && qiPerEl.value !== '') {
+      const lotCount = Math.max(1, deliveriesArray.length);
+      qi = qiPer * lotCount;
+      setVal('qi', qi);
+    }
     const other = getFloat('other');
     const otherSign = document.getElementById('other_sign') ? document.getElementById('other_sign').value : '-';
     const otherFactor = otherSign === '+' ? 1 : -1;

@@ -81,7 +81,6 @@
             <thead class="table-primary text-dark">
               <tr>
                 <th>Invoice No</th>
-                <th>S. No.</th>
                 <th>Invoice Date</th>
                 <th>Broker</th>
                 <th>Firm</th>
@@ -99,7 +98,6 @@
               {% for p in group.items %}
               <tr class="table-light border-top border-2 border-primary fw-semibold" style="background-color: #f0f4fc !important;">
                 <td><span class="badge bg-primary text-white fs-6">#{{ p.invno }}</span></td>
-                <td>{{ p.serial_no|default:"—" }}</td>
                 <td>{{ p.invdate|date:"d-m-Y" }}</td>
                 <td class="text-start ps-2">{{ p.broker.brokername }}</td>
                 <td class="text-start ps-2">

@@ -495,15 +495,10 @@
 
         <!-- Buttons -->
         <div class="text-center mt-4">
-            <button type="submit" class="btn btn-primary">Save</button>
-            {% if is_edit %}
-            <a href="{% url 'purchase_invoice_pdf' purchase.invno %}" target="_blank" class="btn btn-info text-white">
-                <i class="fas fa-print"></i> Print Invoice
-            </a>
-            <button type="button" class="btn btn-outline-secondary" onclick="window.print();">
-                <i class="fas fa-desktop"></i> Browser Print
+            <button type="submit" name="save_action" value="save" class="btn btn-primary">Save</button>
+            <button type="submit" name="save_action" value="save_and_print" class="btn btn-info text-white">
+                <i class="fas fa-print me-1"></i>Print
             </button>
-            {% endif %}
             <a href="{% if request.GET.next %}{{ request.GET.next }}{% else %}{% url 'purchasedata' %}{% endif %}"
                 class="btn btn-secondary">Cancel</a>
             <a href="{% if request.GET.next %}{{ request.GET.next }}{% else %}{% url 'dashboard' %}{% endif %}"
@@ -1395,9 +1390,11 @@
         const itemsBody2 = document.getElementById('addedItemsTableBody'); // globalish scope for observers?
 
         function updateQI() {
-            if (!qiPerInput || !qiTotalInput || !itemsBody2) return;
+            if (!qiPerInput || !qiTotalInput) return;
             const perLot = parseFloat(qiPerInput.value) || 0;
-            const lotCount = itemsBody2.querySelectorAll('tr').length;
+            const activeSel = document.getElementById('itemSelect');
+            const hasActiveRow = activeSel && activeSel.value && (getFloat('bora') > 0 || getFloat('qty') > 0 || getFloat('rate') > 0 || getFloat('lineAmount') > 0);
+            const lotCount = Math.max(1, itemsArray.length + (editingIndex === null && hasActiveRow ? 1 : 0));
             const qiTotal = perLot * lotCount;
             qiTotalInput.value = qiTotal.toFixed(2);
             updateSummary();
