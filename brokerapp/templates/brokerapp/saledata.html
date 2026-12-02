@@ -28,21 +28,21 @@
         <table class="table table-bordered table-striped" id="saleDataTable">
             <thead class="table-dark">
             <tr>
-                <th>
+                <th style="white-space: nowrap;">
                     <a href="?sort={% if current_sort == 'invno' %}-invno{% else %}invno{% endif %}"
                     class="text-white text-decoration-none">
                         Invoice No
                     </a>
                 </th>
 
-                <th>
-                    <a href="?sort={% if current_sort == 'serial_no' %}-serial_no{% else %}serial_no{% endif %}"
+                <th style="width: 75px; white-space: nowrap;">
+                    <a href="?sort={% if current_sort == 'awakno' %}-awakno{% else %}awakno{% endif %}"
                     class="text-white text-decoration-none">
-                        S. No.
+                        Awak No.
                     </a>
                 </th>
 
-                <th>
+                <th style="white-space: nowrap;">
                     <a href="?sort={% if current_sort == 'invdate' %}-invdate{% else %}invdate{% endif %}"
                     class="text-white text-decoration-none">
                         Invoice Date
@@ -77,14 +77,14 @@
                     </a>
                 </th>
 
-                <th>Actions</th>
+                <th style="white-space: nowrap;">Actions</th>
             </tr>
             </thead>
             <tbody>
                 {% for sale in sales %}
                 <tr>
                     <td>{{ sale.invno }}</td>
-                    <td>{{ sale.serial_no|default:"—" }}</td>
+                    <td>{{ sale.awakno|default:"—" }}</td>
                     <td>{{ sale.invdate|date:"d/m/Y" }}</td>
                     <td>{{ sale.party.partyname }}</td>
                     <td>{{ sale.broker.brokername }}</td>
@@ -99,7 +99,7 @@
 
                     <td class="text-end">{{ sale.netamt|floatformat:2 }}</td>
 
-                    <td>
+                    <td class="text-nowrap">
                         <a href="{% url 'sale_invoice_pdf' sale.invno %}" target="_blank" class="btn btn-info btn-sm text-white me-1" title="Print Invoice">
                             <i class="fas fa-print"></i>
                         </a>

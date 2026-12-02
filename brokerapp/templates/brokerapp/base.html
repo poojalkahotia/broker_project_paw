@@ -137,7 +137,7 @@
     </div>
 </nav>
 
-<div class="container mt-4">
+<div class="{% block container_class %}container mt-4{% endblock %}">
     <!-- Global Flash Messages -->
     {% if messages %}
         {% for message in messages %}
@@ -172,11 +172,16 @@
             theme: 'bootstrap-5',
             placeholder: $(this).find('option:first').text() || 'Type to search...',
             allowClear: false,
-            selectOnClose: true,
             width: '100%'
           });
 
-          // When Select2 closes or selects via Enter, navigate to next field in sequence
+          // Track whether user actually typed or arrow-navigated inside this Select2
+          $(this).on('select2:open', function() {
+            window.__activeSelect2El = this;
+            $(this).data('s2-navigated', false);
+          });
+
+          // When Select2 selects via Enter or click, navigate to next field in sequence
           $(this).on('select2:select', function(e) {
             const selectEl = this;
             setTimeout(function() {
@@ -189,6 +194,43 @@
       });
     }
     initSelect2();
+
+    // Prevent Select2 from auto-selecting the first option when pressing Enter without typing or arrowing
+    document.addEventListener('keydown', function(e) {
+      const target = e.target;
+      if (!target || !target.classList || !target.classList.contains('select2-search__field')) return;
+      const activeEl = window.__activeSelect2El;
+      if (!activeEl) return;
+
+      if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+        $(activeEl).data('s2-navigated', true);
+        return;
+      }
+
+      if (e.key === 'Enter') {
+        const searchVal = (target.value || '').trim();
+        const hasNavigated = !!$(activeEl).data('s2-navigated');
+        if (!searchVal && !hasNavigated) {
+          e.preventDefault();
+          e.stopImmediatePropagation();
+          $(activeEl).select2('close');
+          setTimeout(function() {
+            if (window.__triggerNextFromField) {
+              window.__triggerNextFromField(activeEl);
+            }
+          }, 50);
+        }
+      }
+    }, true);
+
+    document.addEventListener('input', function(e) {
+      const target = e.target;
+      if (target && target.classList && target.classList.contains('select2-search__field') && window.__activeSelect2El) {
+        if ((target.value || '').trim().length > 0) {
+          $(window.__activeSelect2El).data('s2-navigated', true);
+        }
+      }
+    }, true);
   });
 </script>
 

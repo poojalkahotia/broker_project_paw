@@ -18,98 +18,99 @@
         <div class="card-body py-2 px-3 d-flex justify-content-between align-items-center">
             <div class="input-group input-group-sm" style="max-width: 350px;">
                 <span class="input-group-text bg-white"><i class="bi bi-search"></i></span>
-                <input type="text" id="purchaseTableSearch" class="form-control" placeholder="Type to filter purchases (Inv, Party, Broker, Firm)...">
+                <input type="text" id="purchaseTableSearch" class="form-control"
+                    placeholder="Type to filter purchases (Inv, Party, Broker, Firm)...">
             </div>
             <span class="small text-muted" id="purchaseTableCount">Showing {{ purchases|length }} entries</span>
         </div>
     </div>
 
     <div class="table-responsive">
-        <table class="table table-bordered table-striped" id="purchaseDataTable">
+        <table class="table table-bordered table-striped" id="purchaseDataTable"
+            style="table-layout: fixed; width: 100%;">
             <thead class="table-dark">
-            <tr>
-                <th>
-                    <a href="?sort={% if current_sort == 'invno' %}-invno{% else %}invno{% endif %}"
-                    class="text-white text-decoration-none">
-                        Invoice No
-                    </a>
-                </th>
+                <tr>
+                    <th style="width: 85px; white-space: nowrap;">
+                        <a href="?sort={% if current_sort == 'invno' %}-invno{% else %}invno{% endif %}"
+                            class="text-white text-decoration-none">
+                            Invoice No
+                        </a>
+                    </th>
 
-                <th>
-                    <a href="?sort={% if current_sort == 'serial_no' %}-serial_no{% else %}serial_no{% endif %}"
-                    class="text-white text-decoration-none">
-                        S. No.
-                    </a>
-                </th>
+                    <th style="width: 80px; white-space: nowrap;">
+                        <a href="?sort={% if current_sort == 'awakno' %}-awakno{% else %}awakno{% endif %}"
+                            class="text-white text-decoration-none">
+                            Awak No.
+                        </a>
+                    </th>
 
-                <th>
-                    <a href="?sort={% if current_sort == 'invdate' %}-invdate{% else %}invdate{% endif %}"
-                    class="text-white text-decoration-none">
-                        Invoice Date
-                    </a>
-                </th>
+                    <th style="width: 105px; white-space: nowrap;">
+                        <a href="?sort={% if current_sort == 'invdate' %}-invdate{% else %}invdate{% endif %}"
+                            class="text-white text-decoration-none">
+                            Invoice Date
+                        </a>
+                    </th>
 
-                <th>
-                    <a href="?sort={% if current_sort == 'party__partyname' %}-party__partyname{% else %}party__partyname{% endif %}"
-                    class="text-white text-decoration-none">
-                        Party Name
-                    </a>
-                </th>
+                    <th>
+                        <a href="?sort={% if current_sort == 'party__partyname' %}-party__partyname{% else %}party__partyname{% endif %}"
+                            class="text-white text-decoration-none">
+                            Party Name
+                        </a>
+                    </th>
 
-                <th>
-                    <a href="?sort={% if current_sort == 'broker__brokername' %}-broker__brokername{% else %}broker__brokername{% endif %}"
-                    class="text-white text-decoration-none">
-                        Broker Name
-                    </a>
-                </th>
+                    <th>
+                        <a href="?sort={% if current_sort == 'broker__brokername' %}-broker__brokername{% else %}broker__brokername{% endif %}"
+                            class="text-white text-decoration-none">
+                            Broker Name
+                        </a>
+                    </th>
 
-                <th>
-                    <a href="?sort={% if current_sort == 'firm__firmname' %}-firm__firmname{% else %}firm__firmname{% endif %}"
-                    class="text-white text-decoration-none">
-                        Firm
-                    </a>
-                </th>
+                    <th>
+                        <a href="?sort={% if current_sort == 'firm__firmname' %}-firm__firmname{% else %}firm__firmname{% endif %}"
+                            class="text-white text-decoration-none">
+                            Firm
+                        </a>
+                    </th>
 
-                <th class="text-end">
-                    <a href="?sort={% if current_sort == 'netamt' %}-netamt{% else %}netamt{% endif %}"
-                    class="text-white text-decoration-none">
-                        Amount
-                    </a>
-                </th>
+                    <th class="text-end" style="width: 90px; white-space: nowrap;">
+                        <a href="?sort={% if current_sort == 'netamt' %}-netamt{% else %}netamt{% endif %}"
+                            class="text-white text-decoration-none">
+                            Amount
+                        </a>
+                    </th>
 
-                <th>Actions</th>
-            </tr>
+                    <th style="width: 200px; white-space: nowrap;">Actions</th>
+                </tr>
             </thead>
             <tbody>
                 {% for purchase in purchases %}
                 <tr>
                     <td>{{ purchase.invno }}</td>
-                    <td>{{ purchase.serial_no|default:"—" }}</td>
+                    <td>{{ purchase.awakno|default:"—" }}</td>
                     <td>{{ purchase.invdate|date:"d/m/Y" }}</td>
                     <td>{{ purchase.party.partyname }}</td>
                     <td>{{ purchase.broker.brokername }}</td>
                     <!-- Firm column (null-safe) -->
                     <td>
                         {% if purchase.firm %}
-                            {{ purchase.firm.firmname }}
+                        {{ purchase.firm.firmname }}
                         {% else %}
-                            —
+                        —
                         {% endif %}
                     </td>
 
                     <td class="text-end">{{ purchase.netamt|floatformat:2 }}</td>
 
-                    <td>
+                    <td class="text-nowrap">
                         <a href="{% url 'purchase_invoice_pdf' purchase.invno %}" target="_blank"
-                           class="btn btn-info btn-sm text-white me-1" title="Print Invoice">
+                            class="btn btn-info btn-sm text-white me-1" title="Print Invoice">
                             <i class="fas fa-print"></i>
                         </a>
                         <a href="{% url 'purchase_form_update' purchase.invno %}"
-                           class="btn btn-warning btn-sm me-1">UPDATE</a>
-                        <a href="{% url 'delete_purchase' purchase.invno %}"
-                           class="btn btn-danger btn-sm"
-                           onclick="return confirm('Are you sure you want to delete this purchase?');">
-                           DELETE
+                            class="btn btn-warning btn-sm me-1">UPDATE</a>
+                        <a href="{% url 'delete_purchase' purchase.invno %}" class="btn btn-danger btn-sm"
+                            onclick="return confirm('Are you sure you want to delete this purchase?');">
+                            DELETE
                         </a>
                     </td>
                 </tr>
@@ -124,27 +125,27 @@
 </div>
 
 <script>
-document.addEventListener('DOMContentLoaded', function() {
-    const input = document.getElementById('purchaseTableSearch');
-    if (input) {
-        input.addEventListener('input', function() {
-            const q = this.value.toLowerCase().trim();
-            const rows = document.querySelectorAll('#purchaseDataTable tbody tr');
-            let count = 0;
-            rows.forEach(r => {
-                if (r.cells.length <= 1) return; // skip empty state
-                const text = r.textContent.toLowerCase();
-                if (!q || text.includes(q)) {
-                    r.style.display = '';
-                    count++;
-                } else {
-                    r.style.display = 'none';
-                }
+    document.addEventListener('DOMContentLoaded', function () {
+        const input = document.getElementById('purchaseTableSearch');
+        if (input) {
+            input.addEventListener('input', function () {
+                const q = this.value.toLowerCase().trim();
+                const rows = document.querySelectorAll('#purchaseDataTable tbody tr');
+                let count = 0;
+                rows.forEach(r => {
+                    if (r.cells.length <= 1) return; // skip empty state
+                    const text = r.textContent.toLowerCase();
+                    if (!q || text.includes(q)) {
+                        r.style.display = '';
+                        count++;
+                    } else {
+                        r.style.display = 'none';
+                    }
+                });
+                const countEl = document.getElementById('purchaseTableCount');
+                if (countEl) countEl.textContent = `Showing ${count} entries`;
             });
-            const countEl = document.getElementById('purchaseTableCount');
-            if (countEl) countEl.textContent = `Showing ${count} entries`;
-        });
-    }
-});
+        }
+    });
 </script>
 {% endblock %}

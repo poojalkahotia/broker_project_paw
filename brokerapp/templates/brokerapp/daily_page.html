@@ -1,5 +1,6 @@
 {% extends 'brokerapp/base.html' %}
 {% load static %}
+{% block container_class %}container-fluid px-4 mt-4{% endblock %}
 {% block content %}
 <div class="container-fluid p-1 d-flex flex-column" style="max-width:98vw;">
   <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-3">
@@ -126,21 +127,6 @@
               </select>
             </div>
 
-            <!-- Broker -->
-            <div class="col-md-2" id="jama_broker_col" style="order: 6;">
-              <label class="form-label">
-                <a href="{% url 'broker_create' %}?next=daily" title="Open Broker (return to Daily after save)"
-                  style="text-decoration:none; color:#0b3d91;">
-                  Broker <i class="bi bi-plus-circle"></i>
-                </a>
-              </label>
-
-              <select id="jama_broker" class="form-select form-select-sm">
-                <option value="">Select Broker</option>
-                {% for b in brokers %}<option value="{{ b.pk }}">{{ b.brokername }}</option>{% endfor %}
-              </select>
-            </div>
-
             <!-- Firm -->
             <div class="col-md-2" id="jama_firm_col" style="order: 4;">
               <label class="form-label">
@@ -160,6 +146,21 @@
             <div class="col-md-2" id="jama_through_col" style="order: 5;">
               <label class="form-label">Through</label>
               <input type="text" name="jama_through" id="jama_through" class="form-control form-control-sm" placeholder="Through">
+            </div>
+
+            <!-- Broker -->
+            <div class="col-md-2" id="jama_broker_col" style="order: 6;">
+              <label class="form-label">
+                <a href="{% url 'broker_create' %}?next=daily" title="Open Broker (return to Daily after save)"
+                  style="text-decoration:none; color:#0b3d91;">
+                  Broker <i class="bi bi-plus-circle"></i>
+                </a>
+              </label>
+
+              <select id="jama_broker" class="form-select form-select-sm">
+                <option value="">Select Broker</option>
+                {% for b in brokers %}<option value="{{ b.pk }}">{{ b.brokername }}</option>{% endfor %}
+              </select>
             </div>
 
             <!-- Remark -->
@@ -288,20 +289,6 @@
               </select>
             </div>
 
-            <!-- Broker -->
-            <div class="col-md-2" id="naame_broker_col" style="order: 6;">
-              <label class="form-label">
-                <a href="{% url 'broker_create' %}?next=daily" title="Open Broker (return to Daily after save)"
-                  style="text-decoration:none; color:#0b3d91;">
-                  Broker <i class="bi bi-plus-circle"></i>
-                </a>
-              </label>
-              <select id="naame_broker" class="form-select form-select-sm">
-                <option value="">Select Broker</option>
-                {% for b in brokers %}<option value="{{ b.pk }}">{{ b.brokername }}</option>{% endfor %}
-              </select>
-            </div>
-
             <!-- Firm -->
             <div class="col-md-2" id="naame_firm_col" style="order: 4;">
               <label class="form-label">
@@ -320,6 +307,20 @@
             <div class="col-md-2" id="naame_through_col" style="order: 5;">
               <label class="form-label">Through</label>
               <input type="text" name="naame_through" id="naame_through" class="form-control form-control-sm" placeholder="Through">
+            </div>
+
+            <!-- Broker -->
+            <div class="col-md-2" id="naame_broker_col" style="order: 6;">
+              <label class="form-label">
+                <a href="{% url 'broker_create' %}?next=daily" title="Open Broker (return to Daily after save)"
+                  style="text-decoration:none; color:#0b3d91;">
+                  Broker <i class="bi bi-plus-circle"></i>
+                </a>
+              </label>
+              <select id="naame_broker" class="form-select form-select-sm">
+                <option value="">Select Broker</option>
+                {% for b in brokers %}<option value="{{ b.pk }}">{{ b.brokername }}</option>{% endfor %}
+              </select>
             </div>
 
             <!-- Remark -->

@@ -787,5 +787,127 @@ class DalaliAndBoraCalculationTests(TestCase):
         self.assertEqual(resp_pdf["Content-Type"], "application/pdf")
         self.assertTrue(len(resp_pdf.content) > 500)
 
+    def test_update_party_broker_firm_and_awakno_lists(self):
+        """Test updating Party, Broker, Firm in update_purchase/update_sale and Awak No. in purchasedata/saledata"""
+        party2 = HeadParty.objects.create(partyname="SHEETAL NUTRITION", org=self.org)
+        broker2 = Broker.objects.create(brokername="Updated Broker", org=self.org)
+        firm2 = Firm.objects.create(firmname="Updated Firm")
+
+        items_payload = [
+            {
+                "item_id": self.item.pk,
+                "item_name": self.item.item_name,
+                "bora": 10,
+                "bora_type": "RETURN",
+                "bora_rate": 0,
+                "bora_amt": 0,
+                "bn": 0,
+                "bnwt": 0,
+                "bo": 10,
+                "bowt": 0,
+                "tbwt": 0,
+                "partywt": 100,
+                "millwt": 100,
+                "frkwt": 0,
+                "qty": 100,
+                "rate": 2000,
+                "amt": 2000.00,
+                "diffwt": 0,
+                "lotno": ""
+            }
+        ]
+
+        # Create Purchase
+        purch = PurchaseMaster.objects.create(
+            invno="9901",
+            serial_no="9901",
+            invdate=date.today(),
+            awakno="AWK-9901",
+            party=self.party,
+            broker=self.broker,
+            firm=self.firm,
+            org=self.org,
+            totalamt=Decimal("2000.00"),
+            total=Decimal("2000.00"),
+            netamt=Decimal("2000.00"),
+        )
+        PurchaseDetails.objects.create(
+            purchasemaster=purch,
+            item=self.item,
+            bora=Decimal("10"),
+            qty=Decimal("100.00"),
+            rate=Decimal("2000.00"),
+            amount=Decimal("2000.00"),
+        )
+
+        # Update Purchase Party, Broker, Firm
+        resp_p = self.client.post(f"/purchase/update/{purch.invno}/", {
+            "invno": purch.invno,
+            "serial_no": purch.serial_no,
+            "invdate": date.today().strftime("%Y-%m-%d"),
+            "awakno": "AWK-9901",
+            "party": party2.pk,
+            "broker": broker2.pk,
+            "firm": firm2.pk,
+            "items_json": json.dumps(items_payload),
+        })
+        self.assertEqual(resp_p.status_code, 302)
+        purch.refresh_from_db()
+        self.assertEqual(purch.party, party2)
+        self.assertEqual(purch.broker, broker2)
+        self.assertEqual(purch.firm, firm2)
+
+        # Create Sale
+        sale = SaleMaster.objects.create(
+            invno="9902",
+            serial_no="9902",
+            invdate=date.today(),
+            awakno="AWK-9902",
+            party=self.party,
+            broker=self.broker,
+            firm=self.firm,
+            org=self.org,
+            totalamt=Decimal("2000.00"),
+            total=Decimal("2000.00"),
+            netamt=Decimal("2000.00"),
+        )
+        SaleDetails.objects.create(
+            salemaster=sale,
+            item=self.item,
+            bora=Decimal("10"),
+            qty=Decimal("100.00"),
+            rate=Decimal("2000.00"),
+            amount=Decimal("2000.00"),
+        )
+
+        # Update Sale Party, Broker, Firm
+        resp_s = self.client.post(f"/sale/update/{sale.invno}/", {
+            "invno": sale.invno,
+            "serial_no": sale.serial_no,
+            "invdate": date.today().strftime("%Y-%m-%d"),
+            "awakno": "AWK-9902",
+            "party": party2.pk,
+            "broker": broker2.pk,
+            "firm": firm2.pk,
+            "items_json": json.dumps(items_payload),
+        })
+        self.assertEqual(resp_s.status_code, 302)
+        sale.refresh_from_db()
+        self.assertEqual(sale.party, party2)
+        self.assertEqual(sale.broker, broker2)
+        self.assertEqual(sale.firm, firm2)
+
+        # Check purchasedata and saledata render Awak No. and awakno values
+        resp_pdata = self.client.get("/purchasedata/")
+        self.assertEqual(resp_pdata.status_code, 200)
+        self.assertContains(resp_pdata, "Awak No.")
+        self.assertContains(resp_pdata, "AWK-9901")
+
+        resp_sdata = self.client.get("/saledata/")
+        self.assertEqual(resp_sdata.status_code, 200)
+        self.assertContains(resp_sdata, "Awak No.")
+        self.assertContains(resp_sdata, "AWK-9902")
+
+
 
 
