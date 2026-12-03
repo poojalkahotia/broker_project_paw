@@ -85,7 +85,12 @@
             <tbody>
                 {% for purchase in purchases %}
                 <tr>
-                    <td>{{ purchase.invno }}</td>
+                    <td>
+                        {{ purchase.invno }}
+                        {% if purchase.is_mds %}
+                            <span class="badge bg-info text-dark ms-1">MDS</span>
+                        {% endif %}
+                    </td>
                     <td>{{ purchase.awakno|default:"—" }}</td>
                     <td>{{ purchase.invdate|date:"d/m/Y" }}</td>
                     <td>{{ purchase.party.partyname }}</td>
@@ -102,16 +107,29 @@
                     <td class="text-end">{{ purchase.netamt|floatformat:2 }}</td>
 
                     <td class="text-nowrap">
-                        <a href="{% url 'purchase_invoice_pdf' purchase.invno %}" target="_blank"
-                            class="btn btn-info btn-sm text-white me-1" title="Print Invoice">
-                            <i class="fas fa-print"></i>
-                        </a>
-                        <a href="{% url 'purchase_form_update' purchase.invno %}"
-                            class="btn btn-warning btn-sm me-1">UPDATE</a>
-                        <a href="{% url 'delete_purchase' purchase.invno %}" class="btn btn-danger btn-sm"
-                            onclick="return confirm('Are you sure you want to delete this purchase?');">
-                            DELETE
-                        </a>
+                        {% if purchase.is_mds %}
+                            <a href="{% url 'multi_delivery_pdf' purchase.pk %}" target="_blank"
+                                class="btn btn-info btn-sm text-white me-1" title="Print Multi-Delivery Sauda">
+                                <i class="fas fa-print"></i>
+                            </a>
+                            <a href="{% url 'multi_delivery_edit' purchase.pk %}"
+                                class="btn btn-warning btn-sm me-1">UPDATE</a>
+                            <a href="{% url 'multi_delivery_delete' purchase.pk %}" class="btn btn-danger btn-sm"
+                                onclick="return confirm('Are you sure you want to delete this Multi-Delivery Sauda?');">
+                                DELETE
+                            </a>
+                        {% else %}
+                            <a href="{% url 'purchase_invoice_pdf' purchase.invno %}" target="_blank"
+                                class="btn btn-info btn-sm text-white me-1" title="Print Invoice">
+                                <i class="fas fa-print"></i>
+                            </a>
+                            <a href="{% url 'purchase_form_update' purchase.invno %}"
+                                class="btn btn-warning btn-sm me-1">UPDATE</a>
+                            <a href="{% url 'delete_purchase' purchase.invno %}" class="btn btn-danger btn-sm"
+                                onclick="return confirm('Are you sure you want to delete this purchase?');">
+                                DELETE
+                            </a>
+                        {% endif %}
                     </td>
                 </tr>
                 {% empty %}

@@ -46,139 +46,133 @@
     </div>
     {% endif %}
 
-    <div class="card-body p-0">
-      <div class="table-responsive">
-        <table class="table table-sm table-hover mb-0 party-stmt-table">
-          <colgroup>
-            <col style="width:10%;">   <!-- Entry No -->
-            <col style="width:13%;">   <!-- Date -->
-            <col style="width:13%;">   <!-- Debit -->
-            <col style="width:13%;">   <!-- Credit -->
-            <col style="width:18%;">   <!-- Firm -->
-            <col style="width:18%;">   <!-- Remark -->
-            <col style="width:15%;">   <!-- Balance -->
-          </colgroup>
+    <div class="card-body p-2">
+      {% url 'party_statement' as party_stmt %}
+      <div class="row g-3">
+        <!-- LEFT COLUMN: PURCHASE / CREDIT -->
+        <div class="col-lg-6">
+          <div class="border rounded h-100 d-flex flex-column">
+            <div class="bg-success bg-opacity-10 text-success fw-bold small text-center py-1 border-bottom">
+              PURCHASE / CREDIT
+            </div>
+            <div class="table-responsive flex-grow-1">
+              <table class="table table-sm table-hover mb-0 party-stmt-table">
+                <thead class="table-light small text-center align-middle">
+                  <tr>
+                    <th style="width:14%;">Entry No</th>
+                    <th style="width:16%;">
+                      <a href="?party={{ selected.pk }}&sort=date&dir={% if sort_by == 'date' and direction == 'asc' %}desc{% else %}asc{% endif %}"
+                        class="text-dark text-decoration-none fw-semibold">Date</a>
+                    </th>
+                    <th style="width:24%;">Firm</th>
+                    <th style="width:26%;" class="remark">Remark</th>
+                    <th style="width:20%;" class="text-end">Amount</th>
+                  </tr>
+                </thead>
+                <tbody class="small">
+                  {% if left_entries %}
+                    {% for e in left_entries %}
+                      <tr>
+                        <td class="align-middle text-center">
+                          {% if e.entry_no and e.entry_no != 'OPEN' %}
+                            {% if e.type == 'multi_delivery' %}
+                              <a href="{% url 'multi_delivery_edit' e.raw_entry_no %}" class="fw-semibold text-decoration-none text-info">{{ e.entry_no }}</a>
+                            {% elif e.type == 'purchase' %}
+                              <a href="{% url 'purchase_form_update' e.entry_no %}?next={{ party_stmt|urlencode }}%3Fparty%3D{{ selected.pk }}%26sort%3D{{ sort_by }}%26dir%3D{{ direction }}" class="fw-semibold text-decoration-none text-success">{{ e.entry_no }}</a>
+                            {% elif e.type == 'jama' %}
+                              <a href="{% url 'daily_page' %}?date={{ e.date|date:'Y-m-d' }}&edit_type=jama&entry_no={{ e.entry_no }}&next={{ party_stmt|urlencode }}%3Fparty%3D{{ selected.pk }}%26sort%3D{{ sort_by }}%26dir%3D{{ direction }}" class="fw-semibold text-decoration-none text-info">{{ e.entry_no }}</a>
+                            {% else %}
+                              {{ e.entry_no }}
+                            {% endif %}
+                          {% else %}
+                            {{ e.entry_no }}
+                          {% endif %}
+                        </td>
+                        <td class="align-middle text-center">{% if e.date %}{{ e.date|date:'d-m-y' }}{% endif %}</td>
+                        <td class="align-middle text-start">{% if e.firm_name %}{{ e.firm_name }}{% elif e.firm %}{{ e.firm }}{% else %}&nbsp;{% endif %}</td>
+                        <td class="align-middle remark text-start"><span class="cell-remark">{{ e.remark|default_if_none:"" }}</span></td>
+                        <td class="align-middle text-end"><span class="cell-num">{{ e.amount|floatformat:2 }}</span></td>
+                      </tr>
+                    {% endfor %}
+                  {% else %}
+                    <tr><td colspan="5" class="text-center text-muted py-3">No purchase / credit entries.</td></tr>
+                  {% endif %}
+                </tbody>
+                <tfoot class="table-light small fw-semibold">
+                  <tr>
+                    <th colspan="4" class="text-start">Total Purchase / Credit</th>
+                    <th class="text-end">{{ total_credit|floatformat:2 }}</th>
+                  </tr>
+                </tfoot>
+              </table>
+            </div>
+          </div>
+        </div>
 
-          <thead class="table-light small text-center align-middle">
-            <tr>
-              <th>Entry No</th>
+        <!-- RIGHT COLUMN: SALE / DEBIT -->
+        <div class="col-lg-6">
+          <div class="border rounded h-100 d-flex flex-column">
+            <div class="bg-primary bg-opacity-10 text-primary fw-bold small text-center py-1 border-bottom">
+              SALE / DEBIT
+            </div>
+            <div class="table-responsive flex-grow-1">
+              <table class="table table-sm table-hover mb-0 party-stmt-table">
+                <thead class="table-light small text-center align-middle">
+                  <tr>
+                    <th style="width:14%;">Entry No</th>
+                    <th style="width:16%;">
+                      <a href="?party={{ selected.pk }}&sort=date&dir={% if sort_by == 'date' and direction == 'asc' %}desc{% else %}asc{% endif %}"
+                        class="text-dark text-decoration-none fw-semibold">Date</a>
+                    </th>
+                    <th style="width:24%;">Firm</th>
+                    <th style="width:26%;" class="remark">Remark</th>
+                    <th style="width:20%;" class="text-end">Amount</th>
+                  </tr>
+                </thead>
+                <tbody class="small">
+                  {% if right_entries %}
+                    {% for e in right_entries %}
+                      <tr>
+                        <td class="align-middle text-center">
+                          {% if e.entry_no and e.entry_no != 'OPEN' %}
+                            {% if e.type == 'multi_delivery' %}
+                              <a href="{% url 'multi_delivery_edit' e.raw_entry_no %}" class="fw-semibold text-decoration-none text-info">{{ e.entry_no }}</a>
+                            {% elif e.type == 'sale' %}
+                              <a href="{% url 'sale_form_update' e.entry_no %}?next={{ party_stmt|urlencode }}%3Fparty%3D{{ selected.pk }}%26sort%3D{{ sort_by }}%26dir%3D{{ direction }}" class="fw-semibold text-decoration-none text-primary">{{ e.entry_no }}</a>
+                            {% elif e.type == 'naame' %}
+                              <a href="{% url 'daily_page' %}?date={{ e.date|date:'Y-m-d' }}&edit_type=naame&entry_no={{ e.entry_no }}&next={{ party_stmt|urlencode }}%3Fparty%3D{{ selected.pk }}%26sort%3D{{ sort_by }}%26dir%3D{{ direction }}" class="fw-semibold text-decoration-none text-info">{{ e.entry_no }}</a>
+                            {% else %}
+                              {{ e.entry_no }}
+                            {% endif %}
+                          {% else %}
+                            {{ e.entry_no }}
+                          {% endif %}
+                        </td>
+                        <td class="align-middle text-center">{% if e.date %}{{ e.date|date:'d-m-y' }}{% endif %}</td>
+                        <td class="align-middle text-start">{% if e.firm_name %}{{ e.firm_name }}{% elif e.firm %}{{ e.firm }}{% else %}&nbsp;{% endif %}</td>
+                        <td class="align-middle remark text-start"><span class="cell-remark">{{ e.remark|default_if_none:"" }}</span></td>
+                        <td class="align-middle text-end"><span class="cell-num">{{ e.amount|floatformat:2 }}</span></td>
+                      </tr>
+                    {% endfor %}
+                  {% else %}
+                    <tr><td colspan="5" class="text-center text-muted py-3">No sale / debit entries.</td></tr>
+                  {% endif %}
+                </tbody>
+                <tfoot class="table-light small fw-semibold">
+                  <tr>
+                    <th colspan="4" class="text-start">Total Sale / Debit</th>
+                    <th class="text-end">{{ total_debit|floatformat:2 }}</th>
+                  </tr>
+                </tfoot>
+              </table>
+            </div>
+          </div>
+        </div>
+      </div>
 
-              <!-- DATE SORT -->
-              <th>
-                <a href="?party={{ selected.pk }}&sort=date&dir={% if sort_by == 'date' and direction == 'asc' %}desc{% else %}asc{% endif %}"
-                  class="text-dark text-decoration-none fw-semibold">
-                  Date
-                </a>
-              </th>
-
-              <!-- DEBIT SORT -->
-              <th class="text-end">
-                <a href="?party={{ selected.pk }}&sort=debit&dir={% if sort_by == 'debit' and direction == 'asc' %}desc{% else %}asc{% endif %}"
-                  class="text-dark text-decoration-none fw-semibold">
-                  Debit
-                </a>
-              </th>
-
-              <!-- CREDIT SORT -->
-              <th class="text-end">
-                <a href="?party={{ selected.pk }}&sort=credit&dir={% if sort_by == 'credit' and direction == 'asc' %}desc{% else %}asc{% endif %}"
-                  class="text-dark text-decoration-none fw-semibold">
-                  Credit
-                </a>
-              </th>
-
-              <th>Firm</th>
-              <th class="remark">Remark</th>
-
-              <!-- BALANCE SORT -->
-              <th class="text-end">
-                <a href="?party={{ selected.pk }}&sort=balance&dir={% if sort_by == 'balance' and direction == 'asc' %}desc{% else %}asc{% endif %}"
-                  class="text-dark text-decoration-none fw-semibold">
-                  Balance
-                </a>
-              </th>
-            </tr>
-            </thead>
-
-          <tbody class="small">
-            {% if entries %}
-              {% url 'party_statement' as party_stmt %}
-              {% for e in entries %}
-                <tr>
-                  <td class="align-middle text-center">
-                    {% if e.entry_no and e.entry_no != 'OPEN' %}
-                      {% if e.type == 'multi_delivery' %}
-                        <a href="{% url 'multi_delivery_edit' e.raw_entry_no %}" class="fw-semibold text-decoration-none text-info" title="Edit Multi-Delivery Sauda">{{ e.entry_no }}</a>
-                      {% elif e.type == 'sale' %}
-                        <a href="{% url 'sale_form_update' e.entry_no %}?next={{ party_stmt|urlencode }}%3Fparty%3D{{ selected.pk }}%26sort%3D{{ sort_by }}%26dir%3D{{ direction }}" class="fw-semibold text-decoration-none text-primary" title="Edit Sale Entry">{{ e.entry_no }}</a>
-                      {% elif e.type == 'purchase' %}
-                        <a href="{% url 'purchase_form_update' e.entry_no %}?next={{ party_stmt|urlencode }}%3Fparty%3D{{ selected.pk }}%26sort%3D{{ sort_by }}%26dir%3D{{ direction }}" class="fw-semibold text-decoration-none text-success" title="Edit Purchase Entry">{{ e.entry_no }}</a>
-                      {% elif e.type == 'jama' %}
-                        <a href="{% url 'daily_page' %}?date={{ e.date|date:'Y-m-d' }}&edit_type=jama&entry_no={{ e.entry_no }}&next={{ party_stmt|urlencode }}%3Fparty%3D{{ selected.pk }}%26sort%3D{{ sort_by }}%26dir%3D{{ direction }}" class="fw-semibold text-decoration-none text-info" title="Edit Jama Entry on Daily Page">{{ e.entry_no }}</a>
-                      {% elif e.type == 'naame' %}
-                        <a href="{% url 'daily_page' %}?date={{ e.date|date:'Y-m-d' }}&edit_type=naame&entry_no={{ e.entry_no }}&next={{ party_stmt|urlencode }}%3Fparty%3D{{ selected.pk }}%26sort%3D{{ sort_by }}%26dir%3D{{ direction }}" class="fw-semibold text-decoration-none text-info" title="Edit Naame Entry on Daily Page">{{ e.entry_no }}</a>
-                      {% else %}
-                        {{ e.entry_no }}
-                      {% endif %}
-                    {% endif %}
-                  </td>
-
-                  <td class="align-middle text-center">
-                    {% if e.date %}{{ e.date|date:'d-m-y' }}{% endif %}
-                  </td>
-
-                  <td class="align-middle text-end">
-                    <span class="cell-num">
-                      {% if e.debit %}{{ e.debit|floatformat:2 }}{% else %}0.00{% endif %}
-                    </span>
-                  </td>
-
-                  <td class="align-middle text-end">
-                    <span class="cell-num">
-                      {% if e.credit %}{{ e.credit|floatformat:2 }}{% else %}0.00{% endif %}
-                    </span>
-                  </td>
-
-                  {# NEW: Firm column #}
-                  <td class="align-middle text-start">
-                    {% if e.firm_name %}
-                      {{ e.firm_name }}
-                    {% elif e.firm %}
-                      {{ e.firm }}
-                    {% else %}
-                      &nbsp;
-                    {% endif %}
-                  </td>
-
-                  <td class="align-middle remark text-start">
-                    <span class="cell-remark">{{ e.remark|default_if_none:"" }}</span>
-                  </td>
-
-                  <td class="align-middle text-end">
-                    <span class="cell-num">{{ e.balance|floatformat:2 }}</span>
-                  </td>
-                </tr>
-              {% endfor %}
-            {% else %}
-              <tr>
-                <td colspan="7" class="text-center text-muted py-3">
-                  Select a party and click <strong>Statement</strong> to view details.
-                </td>
-              </tr>
-            {% endif %}
-          </tbody>
-
-          <tfoot class="table-light small fw-semibold">
-            <tr>
-              <th colspan="2" class="text-start">Total</th>
-              <th class="text-end">{{ total_debit|floatformat:2 }}</th>
-              <th class="text-end">{{ total_credit|floatformat:2 }}</th>
-              <th></th>   <!-- Firm total (blank) -->
-              <th></th>   <!-- Remark (blank) -->
-              <th class="text-end">{{ balance|floatformat:2 }}</th>
-            </tr>
-          </tfoot>
-        </table>
+      <div class="alert alert-light border mt-2 mb-0 py-2 px-3 d-flex justify-content-between align-items-center small fw-semibold">
+        <span>Net Balance (Sale/Dr - Purchase/Cr):</span>
+        <span class="fs-6">{{ balance|floatformat:2 }}</span>
       </div>
     </div>
 

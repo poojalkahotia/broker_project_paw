@@ -308,10 +308,13 @@ def render_sale_form_with_preserved_data(request, post_data, error_msg, invno=No
     return render(request, "brokerapp/sale.html", context)
 
 # ===================== AWAK VALIDATION HELPER =====================
-def validate_awak_no(awakno, firm, org, exclude_sale_invno=None, exclude_purchase_invno=None, exclude_multi_delivery_sauda_id=None):
+def validate_awak_no(awakno, firm, org, exclude_sale_invno=None, exclude_purchase_invno=None, exclude_multi_delivery_sauda_id=None, entry_type=None):
     """
     Validates:
-    1. Duplicate prevention: Awak No. cannot already be used by this Firm (in SaleMaster, PurchaseMaster, or MultiDeliveryItem).
+    1. Duplicate prevention:
+       - If entry_type == 'SALE': checks SaleMaster and MultiDeliveryItem (sauda_type='SALE') for this Firm.
+       - If entry_type == 'PURCHASE': checks PurchaseMaster and MultiDeliveryItem (sauda_type='PURCHASE') for this Firm.
+       - If entry_type is None: checks all (legacy fallback).
     2. Range validation: If AwakBook ranges are registered for this Firm, Awak No. must fall inside one of them.
     Returns (is_valid, error_message).
     """
@@ -322,24 +325,28 @@ def validate_awak_no(awakno, firm, org, exclude_sale_invno=None, exclude_purchas
     if not awak_str:
         return True, ""
 
-    # 1. Duplicate check in SaleMaster
-    sale_qs = SaleMaster.objects.filter(org=org, firm=firm, awakno=awak_str)
-    if exclude_sale_invno:
-        sale_qs = sale_qs.exclude(invno=exclude_sale_invno)
-    if sale_qs.exists():
-        existing = sale_qs.first()
-        return False, f"Awak No. '{awak_str}' is already used for firm '{firm}' in Sale Invoice #{existing.invno}."
+    # 1. Duplicate check in SaleMaster (for SALE or unspecified)
+    if entry_type in (None, 'SALE'):
+        sale_qs = SaleMaster.objects.filter(org=org, firm=firm, awakno=awak_str)
+        if exclude_sale_invno:
+            sale_qs = sale_qs.exclude(invno=exclude_sale_invno)
+        if sale_qs.exists():
+            existing = sale_qs.first()
+            return False, f"Awak No. '{awak_str}' is already used for firm '{firm}' in Sale Invoice #{existing.invno}."
 
-    # 1. Duplicate check in PurchaseMaster
-    purch_qs = PurchaseMaster.objects.filter(org=org, firm=firm, awakno=awak_str)
-    if exclude_purchase_invno:
-        purch_qs = purch_qs.exclude(invno=exclude_purchase_invno)
-    if purch_qs.exists():
-        existing = purch_qs.first()
-        return False, f"Awak No. '{awak_str}' is already used for firm '{firm}' in Purchase Invoice #{existing.invno}."
+    # 1. Duplicate check in PurchaseMaster (for PURCHASE or unspecified)
+    if entry_type in (None, 'PURCHASE'):
+        purch_qs = PurchaseMaster.objects.filter(org=org, firm=firm, awakno=awak_str)
+        if exclude_purchase_invno:
+            purch_qs = purch_qs.exclude(invno=exclude_purchase_invno)
+        if purch_qs.exists():
+            existing = purch_qs.first()
+            return False, f"Awak No. '{awak_str}' is already used for firm '{firm}' in Purchase Invoice #{existing.invno}."
 
-    # 1. Duplicate check in MultiDeliveryItem
+    # 1. Duplicate check in MultiDeliveryItem (scoped by entry_type if provided)
     md_qs = MultiDeliveryItem.objects.filter(sauda__org=org, sauda__firm=firm, awakno=awak_str)
+    if entry_type in ('SALE', 'PURCHASE'):
+        md_qs = md_qs.filter(sauda__sauda_type=entry_type)
     if exclude_multi_delivery_sauda_id:
         md_qs = md_qs.exclude(sauda_id=exclude_multi_delivery_sauda_id)
     if md_qs.exists():
@@ -446,7 +453,7 @@ def save_sale(request):
                 firm = get_object_or_404(Firm, pk=firm_pk)
 
         # Awak validation
-        valid_awak, awak_err = validate_awak_no(awakno, firm, request.current_org)
+        valid_awak, awak_err = validate_awak_no(awakno, firm, request.current_org, entry_type='SALE')
         if not valid_awak:
             return render_sale_form_with_preserved_data(request, request.POST, awak_err, error_field='awakno')
 
@@ -765,7 +772,7 @@ def update_sale(request, invno):
                 firm = get_object_or_404(Firm, pk=firm_pk)
 
         # Awak validation
-        valid_awak, awak_err = validate_awak_no(awakno, firm, request.current_org, exclude_sale_invno=sale.invno)
+        valid_awak, awak_err = validate_awak_no(awakno, firm, request.current_org, exclude_sale_invno=sale.invno, entry_type='SALE')
         if not valid_awak:
             return render_sale_form_with_preserved_data(request, request.POST, awak_err, invno=sale.invno, error_field='awakno')
 
@@ -994,9 +1001,64 @@ def update_sale(request, invno):
         "today_date": date.today(),
     })
 
+def _build_unified_register_rows(org, master_model, sauda_type, sort="-invno"):
+    """Combine normal Sale/PurchaseMaster rows with MultiDeliverySauda rows for register tables."""
+    rows = []
+    for obj in master_model.objects.filter(org=org).select_related("party", "broker", "firm"):
+        rows.append({
+            "is_mds": False,
+            "pk": obj.pk,
+            "awakno": getattr(obj, "awakno", "") or "",
+            "invno": obj.invno,
+            "invdate": obj.invdate,
+            "party": obj.party,
+            "broker": obj.broker,
+            "firm": obj.firm,
+            "netamt": obj.netamt or Decimal("0"),
+        })
+
+    mds_qs = MultiDeliverySauda.objects.filter(
+        org=org, sauda_type=sauda_type
+    ).select_related("party", "broker", "firm").prefetch_related("deliveries")
+    for mds in mds_qs:
+        first_del = mds.deliveries.first()
+        rows.append({
+            "is_mds": True,
+            "pk": mds.pk,
+            "awakno": (getattr(first_del, "awakno", "") or "") if first_del else "",
+            "invno": mds.sauda_no,
+            "invdate": mds.sauda_date,
+            "party": mds.party,
+            "broker": mds.broker,
+            "firm": mds.firm,
+            "netamt": mds.netamt or Decimal("0"),
+        })
+
+    reverse = sort.startswith("-")
+    key_field = sort.lstrip("-")
+
+    def _sort_key(r):
+        if key_field == "invdate":
+            return (r["invdate"] or date.min, str(r["invno"] or ""))
+        if key_field == "party__partyname":
+            return (getattr(r["party"], "partyname", "") or "").lower()
+        if key_field == "broker__brokername":
+            return (getattr(r["broker"], "brokername", "") or "").lower()
+        if key_field == "firm__firmname":
+            return (getattr(r["firm"], "firmname", "") or "").lower()
+        if key_field == "netamt":
+            return r["netamt"]
+        # default: invno (numeric if possible, else string)
+        inv_str = str(r["invno"] or "")
+        return (0, int(inv_str)) if inv_str.isdigit() else (1, inv_str)
+
+    rows.sort(key=_sort_key, reverse=reverse)
+    return rows
+
+
 @login_required
 def sale_data_view(request):
-    """List of sales (scoped to current org) with column sorting."""
+    """List of sales (scoped to current org) with column sorting, including MultiDeliverySauda."""
 
     sort = request.GET.get("sort", "-invno")  # default sorting
 
@@ -1012,9 +1074,7 @@ def sale_data_view(request):
     if sort not in allowed_sorts:
         sort = "-invno"
 
-    sales = SaleMaster.objects.filter(
-        org=request.current_org
-    ).order_by(sort)
+    sales = _build_unified_register_rows(request.current_org, SaleMaster, "SALE", sort=sort)
 
     return render(request, "brokerapp/saledata.html", {
         "sales": sales,
@@ -2458,7 +2518,7 @@ def save_purchase(request):
                 firm = get_object_or_404(Firm, pk=firm_pk)
 
         # Awak validation
-        valid_awak, awak_err = validate_awak_no(awakno, firm, request.current_org)
+        valid_awak, awak_err = validate_awak_no(awakno, firm, request.current_org, entry_type='PURCHASE')
         if not valid_awak:
             return render_purchase_form_with_preserved_data(request, request.POST, awak_err, error_field='awakno')
 
@@ -2787,7 +2847,7 @@ def update_purchase(request, invno):
                 firm = get_object_or_404(Firm, pk=firm_pk)
 
         # Awak validation
-        valid_awak, awak_err = validate_awak_no(awakno, firm, request.current_org, exclude_purchase_invno=purchase.invno)
+        valid_awak, awak_err = validate_awak_no(awakno, firm, request.current_org, exclude_purchase_invno=purchase.invno, entry_type='PURCHASE')
         if not valid_awak:
             return render_purchase_form_with_preserved_data(request, request.POST, awak_err, invno=purchase.invno, error_field='awakno')
 
@@ -3033,9 +3093,7 @@ def purchase_data_view(request):
     if sort not in allowed_sorts:
         sort = "-invno"
 
-    purchases = PurchaseMaster.objects.filter(
-        org=request.current_org
-    ).order_by(sort)
+    purchases = _build_unified_register_rows(request.current_org, PurchaseMaster, "PURCHASE", sort=sort)
 
     return render(request, "brokerapp/purchasedata.html", {
         "purchases": purchases,
@@ -6253,7 +6311,7 @@ def multi_delivery_create(request):
                     return render_multi_delivery_form_with_preserved_data(request, request.POST, f"Duplicate Awak No. '{awk}' entered multiple times in delivery parts!")
                 seen_awaks.add(awk)
 
-                is_valid, err_msg = validate_awak_no(awk, firm, org)
+                is_valid, err_msg = validate_awak_no(awk, firm, org, entry_type=sauda_type)
                 if not is_valid:
                     return render_multi_delivery_form_with_preserved_data(request, request.POST, f"Delivery Part #{idx}: {err_msg}")
 
@@ -6404,7 +6462,7 @@ def multi_delivery_edit(request, pk):
                     return render_multi_delivery_form_with_preserved_data(request, request.POST, f"Duplicate Awak No. '{awk}' entered multiple times in delivery parts!", sauda_id=pk)
                 seen_awaks.add(awk)
 
-                is_valid, err_msg = validate_awak_no(awk, firm, org, exclude_multi_delivery_sauda_id=sauda.pk)
+                is_valid, err_msg = validate_awak_no(awk, firm, org, exclude_multi_delivery_sauda_id=sauda.pk, entry_type=sauda_type)
                 if not is_valid:
                     return render_multi_delivery_form_with_preserved_data(request, request.POST, f"Delivery Part #{idx}: {err_msg}", sauda_id=pk)
 
@@ -6687,11 +6745,14 @@ class PartyStatementView(TemplateView):
             sort_by=sort_by,
             direction=direction
         )
+        left_entries, right_entries = self._split_entries(entries)
 
         return self.render_to_response({
             "parties": parties,
             "selected": head,
             "entries": entries,
+            "left_entries": left_entries,
+            "right_entries": right_entries,
             "total_debit": total_debit,
             "total_credit": total_credit,
             "balance": balance,
@@ -6731,8 +6792,7 @@ class PartyStatementView(TemplateView):
             sort_by=sort_by,
             direction=direction
         )
-
-        
+        left_entries, right_entries = self._split_entries(entries)
 
         sauda_items = []
         for e in entries:
@@ -6745,6 +6805,8 @@ class PartyStatementView(TemplateView):
             "parties": parties,
             "selected": head,
             "entries": entries,
+            "left_entries": left_entries,
+            "right_entries": right_entries,
             "sauda_items": sauda_items,
             "total_debit": total_debit,
             "total_credit": total_credit,
@@ -6878,23 +6940,41 @@ class PartyStatementView(TemplateView):
                     status=500
                 )
             try:
+                from itertools import zip_longest
                 wb = Workbook()
                 ws = wb.active
                 ws.title = "Party Statement"
-                headers = ["Entry No", "Date", "Debit", "Credit", "Firm", "Remark", "Balance"]
+                ws.append([f"Party Statement - {head.partyname}"])
+                ws.append(["PURCHASE / CREDIT", "", "", "", "", "", "SALE / DEBIT", "", "", "", ""])
+                headers = [
+                    "Entry No", "Date", "Firm", "Remark", "Purchase / Cr",
+                    "",
+                    "Entry No", "Date", "Firm", "Remark", "Sale / Dr",
+                ]
                 ws.append(headers)
-                for e in entries:
-                    ws.append([
-                        e.get("entry_no"),
-                        e["date"].strftime("%Y-%m-%d") if e["date"] else "",
-                        float(e.get("debit") or 0),
-                        float(e.get("credit") or 0),
-                        e.get("firm_name") or "",
-                        e.get("remark") or "",
-                        float(e.get("balance") or 0),
-                    ])
+                for le, re_item in zip_longest(left_entries, right_entries, fillvalue=None):
+                    l_vals = [
+                        le.get("entry_no") if le else "",
+                        le["date"].strftime("%Y-%m-%d") if (le and le.get("date")) else "",
+                        (le.get("firm_name") or "") if le else "",
+                        (le.get("remark") or "") if le else "",
+                        float(le.get("amount") or 0) if le else "",
+                    ]
+                    r_vals = [
+                        re_item.get("entry_no") if re_item else "",
+                        re_item["date"].strftime("%Y-%m-%d") if (re_item and re_item.get("date")) else "",
+                        (re_item.get("firm_name") or "") if re_item else "",
+                        (re_item.get("remark") or "") if re_item else "",
+                        float(re_item.get("amount") or 0) if re_item else "",
+                    ]
+                    ws.append(l_vals + [""] + r_vals)
                 ws.append([])
-                ws.append(["", "Total", float(total_debit), float(total_credit), "", float(balance)])
+                ws.append([
+                    "", "Total Purchase / Cr", "", "", float(total_credit),
+                    "",
+                    "", "Total Sale / Dr", "", "", float(total_debit),
+                ])
+                ws.append(["", "Net Balance (Dr - Cr)", "", "", float(balance)])
 
                 if get_column_letter:
                     for i, col in enumerate(ws.columns, start=1):
@@ -6917,12 +6997,13 @@ class PartyStatementView(TemplateView):
         # ---------- pdf ----------
         if action == "pdf":
             try:
+                from itertools import zip_longest
                 pdf = get_unicode_pdf()
                 font_name = getattr(pdf, "default_font_name", "Helvetica")
-                pdf.add_page()
-                pdf.set_auto_page_break(auto=True, margin=15)
+                pdf.add_page(orientation="L")
+                pdf.set_auto_page_break(auto=True, margin=12)
 
-                # Page 1: Executive Ledger Summary
+                # Page 1: Executive 2-Column Ledger Summary (Landscape A4: 277mm printable width)
                 org_name = getattr(request.current_org, "name", "") if hasattr(request, "current_org") else ""
                 if org_name:
                     pdf.set_font(font_name, "B", 14)
@@ -6932,39 +7013,95 @@ class PartyStatementView(TemplateView):
                 pdf.cell(0, 8, f"Party Statement - {head.partyname}", ln=True, align="C")
                 pdf.set_font(font_name, "", 9)
                 pdf.cell(0, 5, f"Generated on: {date.today().strftime('%d-%m-%Y')}", ln=True, align="C")
-                pdf.ln(4)
+                pdf.ln(3)
 
-                headers = ["Entry No", "Date", "Debit", "Credit", "Firm", "Remark", "Balance"]
-                widths = [18, 20, 22, 22, 24, 60, 24]
+                def _fit_text(text, max_w):
+                    s = str(text or "")
+                    if pdf.get_string_width(s) <= max_w:
+                        return s
+                    while len(s) > 1 and pdf.get_string_width(s + "..") > max_w:
+                        s = s[:-1]
+                    return s + ".." if len(s) > 0 else ""
 
-                pdf.set_fill_color(230, 240, 255)
+                def _calc_side_widths(side_entries):
+                    pdf.set_font(font_name, "", 8)
+                    max_firm = pdf.get_string_width("Firm") + 4
+                    for item in side_entries:
+                        fw = pdf.get_string_width(str(item.get("firm_name") or "")) + 4
+                        if fw > max_firm:
+                            max_firm = fw
+                    firm_w = max(24, min(44, round(max_firm, 1)))
+                    # Total per side = 136mm (16 + 18 + firm_w + remark_w + 24 = 136)
+                    remark_w = 136 - (16 + 18 + firm_w + 24)
+                    return [16, 18, firm_w, remark_w, 24]
+
+                l_widths = _calc_side_widths(left_entries)
+                r_widths = _calc_side_widths(right_entries)
+                gap_w = 5
+
+                # Side-by-side section banners
                 pdf.set_font(font_name, "B", 9)
-                for i, h in enumerate(headers):
-                    pdf.cell(widths[i], 8, str(h), border=1, align="C", fill=True)
-                pdf.ln(8)
+                pdf.set_fill_color(220, 245, 225)
+                pdf.cell(136, 7, "PURCHASE / CREDIT", border=1, align="C", fill=True)
+                pdf.cell(gap_w, 7, "", border=0)
+                pdf.set_fill_color(225, 235, 255)
+                pdf.cell(136, 7, "SALE / DEBIT", border=1, align="C", fill=True)
+                pdf.ln(7)
+
+                side_headers = ["Entry No", "Date", "Firm", "Remark", "Amount"]
+                pdf.set_fill_color(240, 244, 248)
+                pdf.set_font(font_name, "B", 8)
+                for i, h in enumerate(side_headers):
+                    pdf.cell(l_widths[i], 7, h, border=1, align="C", fill=True)
+                pdf.cell(gap_w, 7, "", border=0)
+                for i, h in enumerate(side_headers):
+                    pdf.cell(r_widths[i], 7, h, border=1, align="C", fill=True)
+                pdf.ln(7)
 
                 pdf.set_font(font_name, "", 8)
-                for e in entries:
-                    vals = [
-                        str(e.get("entry_no", "")),
-                        e["date"].strftime("%Y-%m-%d") if e.get("date") else "",
-                        f"{(e.get('debit') or Decimal('0')):.2f}",
-                        f"{(e.get('credit') or Decimal('0')):.2f}",
-                        str(e.get("firm_name", "")),
-                        str(e.get("remark", "")),
-                        f"{(e.get('balance') or Decimal('0')):.2f}",
-                    ]
-                    for i, v in enumerate(vals):
-                        pdf.cell(widths[i], 6, v, border=1, align="L" if i in (0, 1, 4) else "R")
+                for le, re_item in zip_longest(left_entries, right_entries, fillvalue=None):
+                    if le:
+                        l_vals = [
+                            _fit_text(le.get("entry_no", ""), l_widths[0] - 2),
+                            le["date"].strftime("%d-%m-%y") if le.get("date") else "",
+                            _fit_text(le.get("firm_name", ""), l_widths[2] - 2),
+                            _fit_text(le.get("remark", ""), l_widths[3] - 2),
+                            f"{(le.get('amount') or Decimal('0')):.2f}",
+                        ]
+                    else:
+                        l_vals = ["", "", "", "", ""]
+
+                    if re_item:
+                        r_vals = [
+                            _fit_text(re_item.get("entry_no", ""), r_widths[0] - 2),
+                            re_item["date"].strftime("%d-%m-%y") if re_item.get("date") else "",
+                            _fit_text(re_item.get("firm_name", ""), r_widths[2] - 2),
+                            _fit_text(re_item.get("remark", ""), r_widths[3] - 2),
+                            f"{(re_item.get('amount') or Decimal('0')):.2f}",
+                        ]
+                    else:
+                        r_vals = ["", "", "", "", ""]
+
+                    for i, v in enumerate(l_vals):
+                        align = "R" if i == 4 else ("C" if i in (0, 1) else "L")
+                        pdf.cell(l_widths[i], 6, v, border=1, align=align)
+                    pdf.cell(gap_w, 6, "", border=0)
+                    for i, v in enumerate(r_vals):
+                        align = "R" if i == 4 else ("C" if i in (0, 1) else "L")
+                        pdf.cell(r_widths[i], 6, v, border=1, align=align)
                     pdf.ln(6)
 
                 pdf.set_font(font_name, "B", 9)
-                pdf.cell(widths[0] + widths[1], 8, "TOTAL", border=1, align="L")
-                pdf.cell(widths[2], 8, f"{total_debit:.2f}", border=1, align="R")
-                pdf.cell(widths[3], 8, f"{total_credit:.2f}", border=1, align="R")
-                pdf.cell(widths[4], 8, "", border=1, align="R")
-                pdf.cell(widths[5], 8, "", border=1, align="R")
-                pdf.cell(widths[6], 8, f"{balance:.2f}", border=1, align="R")
+                pdf.cell(sum(l_widths[:4]), 7, "TOTAL PURCHASE / CREDIT", border=1, align="L")
+                pdf.cell(l_widths[4], 7, f"{total_credit:.2f}", border=1, align="R")
+                pdf.cell(gap_w, 7, "", border=0)
+                pdf.cell(sum(r_widths[:4]), 7, "TOTAL SALE / DEBIT", border=1, align="L")
+                pdf.cell(r_widths[4], 7, f"{total_debit:.2f}", border=1, align="R")
+                pdf.ln(9)
+
+                pdf.set_fill_color(245, 245, 245)
+                pdf.cell(277, 8, f"NET BALANCE (Sale/Dr - Purchase/Cr): {balance:.2f}", border=1, align="C", fill=True)
+                pdf.ln(8)
 
                 # Page 2+: Detailed Sauda & Invoice Audit Trail (Backside sheets)
                 sauda_items = []
@@ -7085,6 +7222,25 @@ class PartyStatementView(TemplateView):
         return self.render_to_response(ctx)
 
     # ---------- helper ----------
+    def _split_entries(self, entries):
+        """Split unified ledger entries into Left (Purchase/Credit) and Right (Sale/Debit) lists."""
+        left_entries = []
+        right_entries = []
+        for e in entries:
+            cr = Decimal(str(e.get("credit") or 0))
+            dr = Decimal(str(e.get("debit") or 0))
+            etype = e.get("type")
+            if etype == "open":
+                if cr > 0:
+                    left_entries.append({**e, "amount": cr})
+                if dr > 0:
+                    right_entries.append({**e, "amount": dr})
+            elif cr > 0 or etype in ("purchase", "jama"):
+                left_entries.append({**e, "amount": cr})
+            else:
+                right_entries.append({**e, "amount": dr})
+        return left_entries, right_entries
+
     def _build_entries(self, head, sort_by="date", direction="asc"):
         entries = []
         

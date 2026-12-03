@@ -83,7 +83,12 @@
             <tbody>
                 {% for sale in sales %}
                 <tr>
-                    <td>{{ sale.invno }}</td>
+                    <td>
+                        {{ sale.invno }}
+                        {% if sale.is_mds %}
+                            <span class="badge bg-info text-dark ms-1">MDS</span>
+                        {% endif %}
+                    </td>
                     <td>{{ sale.awakno|default:"—" }}</td>
                     <td>{{ sale.invdate|date:"d/m/Y" }}</td>
                     <td>{{ sale.party.partyname }}</td>
@@ -100,12 +105,21 @@
                     <td class="text-end">{{ sale.netamt|floatformat:2 }}</td>
 
                     <td class="text-nowrap">
-                        <a href="{% url 'sale_invoice_pdf' sale.invno %}" target="_blank" class="btn btn-info btn-sm text-white me-1" title="Print Invoice">
-                            <i class="fas fa-print"></i>
-                        </a>
-                        <a href="{% url 'sale_form_update' sale.invno %}" class="btn btn-warning btn-sm me-1">UPDATE</a>
-                        <a href="{% url 'delete_sale' sale.invno %}" class="btn btn-danger btn-sm"
-                           onclick="return confirm('Are you sure you want to delete this sale?');">DELETE</a>
+                        {% if sale.is_mds %}
+                            <a href="{% url 'multi_delivery_pdf' sale.pk %}" target="_blank" class="btn btn-info btn-sm text-white me-1" title="Print Multi-Delivery Sauda">
+                                <i class="fas fa-print"></i>
+                            </a>
+                            <a href="{% url 'multi_delivery_edit' sale.pk %}" class="btn btn-warning btn-sm me-1">UPDATE</a>
+                            <a href="{% url 'multi_delivery_delete' sale.pk %}" class="btn btn-danger btn-sm"
+                               onclick="return confirm('Are you sure you want to delete this Multi-Delivery Sauda?');">DELETE</a>
+                        {% else %}
+                            <a href="{% url 'sale_invoice_pdf' sale.invno %}" target="_blank" class="btn btn-info btn-sm text-white me-1" title="Print Invoice">
+                                <i class="fas fa-print"></i>
+                            </a>
+                            <a href="{% url 'sale_form_update' sale.invno %}" class="btn btn-warning btn-sm me-1">UPDATE</a>
+                            <a href="{% url 'delete_sale' sale.invno %}" class="btn btn-danger btn-sm"
+                               onclick="return confirm('Are you sure you want to delete this sale?');">DELETE</a>
+                        {% endif %}
                     </td>
                 </tr>
                 {% empty %}

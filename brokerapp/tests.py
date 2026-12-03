@@ -911,3 +911,92 @@ class DalaliAndBoraCalculationTests(TestCase):
 
 
 
+
+
+class Task67Tests(TestCase):
+    """Tests for TASK-67: 2-column Party Statement (UI/PDF/Excel) & MDS integration in saledata/purchasedata."""
+
+    def setUp(self):
+        self.user = User.objects.create_user(username="t67user", password="password")
+        self.client.force_login(self.user)
+        resp_init = self.client.get("/saledata/")
+        self.org = getattr(resp_init.wsgi_request, "current_org", None) or Organization.objects.create(name="Test Org 67")
+
+        self.party = HeadParty.objects.create(
+            org=self.org, partyname="T67 PARTY",
+            openingdebit=Decimal("0"), openingcredit=Decimal("0")
+        )
+        self.broker = Broker.objects.create(
+            org=self.org, brokername="T67 BROKER",
+            openingdebit=Decimal("0"), openingcredit=Decimal("0")
+        )
+        self.firm_long1 = Firm.objects.create(firmname="SHYAM AGRO GADADIH")
+        self.firm_long2 = Firm.objects.create(firmname="SAI AGRO OTEBAND")
+        from brokerapp.models import MultiDeliverySauda, HeadItem
+        self.item = HeadItem.objects.create(item_name="T67 RICE")
+        self.sale = SaleMaster.objects.create(
+            org=self.org, invno=9701, awakno="AWK-9701", invdate=date(2026, 12, 1),
+            party=self.party, broker=self.broker, firm=self.firm_long1,
+            totalamt=Decimal("5000.00"), netamt=Decimal("5000.00"),
+            remark="Sale remark test"
+        )
+        self.purchase = PurchaseMaster.objects.create(
+            org=self.org, invno=9702, awakno="AWK-9702", invdate=date(2026, 12, 2),
+            party=self.party, broker=self.broker, firm=self.firm_long2,
+            totalamt=Decimal("3000.00"), netamt=Decimal("3000.00"),
+            remark="Purchase remark test"
+        )
+        self.mds_sale = MultiDeliverySauda.objects.create(
+            org=self.org, sauda_no="01_T67_SALE_0112", sauda_date=date(2026, 12, 1),
+            sauda_type="SALE", party=self.party, broker=self.broker, firm=self.firm_long1,
+            item=self.item
+        )
+        self.mds_purchase = MultiDeliverySauda.objects.create(
+            org=self.org, sauda_no="01_T67_PUR_0212", sauda_date=date(2026, 12, 2),
+            sauda_type="PURCHASE", party=self.party, broker=self.broker, firm=self.firm_long2,
+            item=self.item
+        )
+
+    def test_party_statement_two_column_get_post_pdf_excel(self):
+        from django.urls import reverse
+        url = reverse("party_statement")
+        # GET
+        resp_get = self.client.get(f"{url}?party={self.party.pk}")
+        self.assertEqual(resp_get.status_code, 200)
+        self.assertContains(resp_get, "PURCHASE / CREDIT")
+        self.assertContains(resp_get, "SALE / DEBIT")
+        self.assertContains(resp_get, "SHYAM AGRO GADADIH")
+        self.assertContains(resp_get, "SAI AGRO OTEBAND")
+
+        # POST statement
+        resp_post = self.client.post(url, {"party": self.party.pk, "action": "statement"})
+        self.assertEqual(resp_post.status_code, 200)
+        self.assertContains(resp_post, "PURCHASE / CREDIT")
+        self.assertContains(resp_post, "SALE / DEBIT")
+
+        # POST PDF
+        resp_pdf = self.client.post(url, {"party": self.party.pk, "action": "pdf"})
+        self.assertEqual(resp_pdf.status_code, 200)
+        self.assertEqual(resp_pdf["Content-Type"], "application/pdf")
+        self.assertTrue(resp_pdf.content.startswith(b"%PDF"))
+
+        # POST Excel
+        resp_xlsx = self.client.post(url, {"party": self.party.pk, "action": "export_excel"})
+        self.assertEqual(resp_xlsx.status_code, 200)
+        self.assertEqual(
+            resp_xlsx["Content-Type"],
+            "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+        )
+
+    def test_saledata_and_purchasedata_include_mds(self):
+        resp_s = self.client.get("/saledata/")
+        self.assertEqual(resp_s.status_code, 200)
+        self.assertContains(resp_s, "9701")
+        self.assertContains(resp_s, "01_T67_SALE_0112")
+        self.assertContains(resp_s, "MDS")
+
+        resp_p = self.client.get("/purchasedata/")
+        self.assertEqual(resp_p.status_code, 200)
+        self.assertContains(resp_p, "9702")
+        self.assertContains(resp_p, "01_T67_PUR_0212")
+        self.assertContains(resp_p, "MDS")
