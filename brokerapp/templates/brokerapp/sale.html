@@ -274,22 +274,15 @@
 
                     <!-- Purchase Mode Details -->
                     <div id="row3_purchase_fields" style="display:none;">
-                        <!-- Bora Unit Weight input row -->
-                        <div class="row g-2 align-items-center mb-2 pb-1 border-bottom">
-                            <div class="col-12">
-                                <div class="input-group input-group-sm">
-                                    <span class="input-group-text fw-semibold bg-light text-primary" style="width:110px;">Bora Wt / Unit</span>
-                                    <input type="number" id="bora_wt_per_unit" step="0.01" class="form-control text-end fw-bold" placeholder="e.g. 0.58" oninput="calcBoraBreakdown()">
-                                    <span class="input-group-text bg-light text-muted">Qtl/Bora</span>
-                                </div>
-                            </div>
-                        </div>
                         <!-- New Bora row -->
-                        <div class="row g-2 align-items-center mb-1">
+                        <div class="row g-1 align-items-center mb-1">
                             <div class="col-12">
                                 <div class="input-group input-group-sm">
-                                    <span class="input-group-text" style="width:55px;">New</span>
-                                    <input type="number" id="bn_display" class="form-control text-end" placeholder="Qty" readonly>
+                                    <span class="input-group-text" style="width:46px;">New</span>
+                                    <input type="number" id="bn_display" class="form-control text-end" step="any" placeholder="0" oninput="onPurchaseBoraSplitInput('bn')">
+                                    <span class="input-group-text">Wt/Q</span>
+                                    <input type="number" id="bn_wt_purchase" class="form-control text-end" step="0.01" placeholder="0.58" oninput="calcBoraBreakdown()">
+                                    <span class="input-group-text bg-light text-danger fw-semibold" id="bn_tare_display" style="min-width:56px;">(0.00)</span>
                                     <span class="input-group-text">Rate</span>
                                     <input type="number" id="bn_rate" class="form-control text-end" step="any" value="0" oninput="calcBoraBreakdown()" placeholder="0.00">
                                     <span class="input-group-text">Amt</span>
@@ -298,11 +291,14 @@
                             </div>
                         </div>
                         <!-- Old Bora row -->
-                        <div class="row g-2 align-items-center mb-1">
+                        <div class="row g-1 align-items-center mb-1">
                             <div class="col-12">
                                 <div class="input-group input-group-sm">
-                                    <span class="input-group-text" style="width:55px;">Old</span>
-                                    <input type="number" id="bo_display" class="form-control text-end" placeholder="Qty" readonly>
+                                    <span class="input-group-text" style="width:46px;">Old</span>
+                                    <input type="number" id="bo_display" class="form-control text-end" step="any" placeholder="0" oninput="onPurchaseBoraSplitInput('bo')">
+                                    <span class="input-group-text">Wt/Q</span>
+                                    <input type="number" id="bo_wt_purchase" class="form-control text-end" step="0.01" placeholder="0.60" oninput="calcBoraBreakdown()">
+                                    <span class="input-group-text bg-light text-danger fw-semibold" id="bo_tare_display" style="min-width:56px;">(0.00)</span>
                                     <span class="input-group-text">Rate</span>
                                     <input type="number" id="bo_rate" class="form-control text-end" step="any" value="0" oninput="calcBoraBreakdown()" placeholder="0.00">
                                     <span class="input-group-text">Amt</span>
@@ -654,6 +650,40 @@
     }
 
     /* ===== Compute Bora ===== */
+    function onPurchaseBoraSplitInput(which) {
+        const bora = getFloat('bora');
+        if (which === 'bn') {
+            let bnVal = getFloat('bn_display');
+            if (bora > 0 && bnVal > bora) {
+                bnVal = bora;
+                const bnDisp = document.getElementById('bn_display');
+                if (bnDisp) bnDisp.value = bnVal;
+            }
+            const boVal = bora > 0 ? Math.max(0, bora - bnVal) : getFloat('bo_display');
+            const boDisp = document.getElementById('bo_display');
+            if (boDisp && bora > 0) boDisp.value = boVal;
+            const bnIn = document.getElementById('bn');
+            const boIn = document.getElementById('bo');
+            if (bnIn) bnIn.value = bnVal;
+            if (boIn) boIn.value = boVal;
+        } else {
+            let boVal = getFloat('bo_display');
+            if (bora > 0 && boVal > bora) {
+                boVal = bora;
+                const boDisp = document.getElementById('bo_display');
+                if (boDisp) boDisp.value = boVal;
+            }
+            const bnVal = bora > 0 ? Math.max(0, bora - boVal) : getFloat('bn_display');
+            const bnDisp = document.getElementById('bn_display');
+            if (bnDisp && bora > 0) bnDisp.value = bnVal;
+            const bnIn = document.getElementById('bn');
+            const boIn = document.getElementById('bo');
+            if (bnIn) bnIn.value = bnVal;
+            if (boIn) boIn.value = boVal;
+        }
+        calcBoraBreakdown();
+    }
+
     function computeBoraParts() {
         const bType = document.getElementById('bora_type') ? document.getElementById('bora_type').value : 'RETURN';
         let totalBora = 0;
@@ -661,17 +691,26 @@
 
         if (bType === 'PURCHASE') {
             const bora = getFloat('bora');
-            const boraUnitWt = getFloat('bora_wt_per_unit');
+            const bn = getFloat('bn_display') || getFloat('bn');
+            const bo = getFloat('bo_display') || getFloat('bo') || (bn === 0 ? bora : 0);
+            const bnWt = getFloat('bn_wt_purchase') || getFloat('bnwt');
+            const boWt = getFloat('bo_wt_purchase') || getFloat('bowt');
             const bnRate = getFloat('bn_rate');
             const boRate = getFloat('bo_rate');
 
-            // For Purchase: Tare weight is bora * unit weight (e.g. 500 * 0.58 / 100 = 2.90 Qtl)
-            totalBora = (bora * boraUnitWt) * 0.01;
+            // Tare weight per row: (count * wt_per_qtl) / 100
+            const bnTare = bn * bnWt * 0.01;
+            const boTare = bo * boWt * 0.01;
+            totalBora = bnTare + boTare;
 
-            const bn = getFloat('bn_display') || getFloat('bn');
-            const bo = getFloat('bo_display') || getFloat('bo') || bora;
-            const bnAmt = bn * bnRate;
-            const boAmt = bo * boRate;
+            const bnTareEl = document.getElementById('bn_tare_display');
+            const boTareEl = document.getElementById('bo_tare_display');
+            if (bnTareEl) bnTareEl.textContent = `(${bnTare.toFixed(2)})`;
+            if (boTareEl) boTareEl.textContent = `(${boTare.toFixed(2)})`;
+
+            // Bora amount divided by 100 (same quintal rule as item amount)
+            const bnAmt = (bn * bnRate) / 100;
+            const boAmt = (bo * boRate) / 100;
             itemBoraAmt = bnAmt + boAmt;
 
             setVal('bn_amt', bnAmt);
