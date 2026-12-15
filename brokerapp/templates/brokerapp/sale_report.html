@@ -12,21 +12,21 @@
   <div class="card-body">
 
     <!-- 🔍 FILTER BAR -->
-    <form method="get" class="row g-2 align-items-end sticky-top bg-white py-2 border-bottom mb-3 d-print-none" style="z-index:10;">
+    <form method="get" class="d-flex flex-wrap flex-lg-nowrap gap-2 align-items-end sticky-top bg-white py-2 border-bottom mb-3 d-print-none" style="z-index:10;">
 
-      <div class="col-md-2 col-sm-6">
-        <label class="form-label">Start Date</label>
+      <div class="flex-fill">
+        <label class="form-label mb-1 small fw-semibold">Start Date</label>
         <input type="date" name="start_date" class="form-control form-control-sm" value="{{ start_date }}">
       </div>
 
-      <div class="col-md-2 col-sm-6">
-        <label class="form-label">End Date</label>
+      <div class="flex-fill">
+        <label class="form-label mb-1 small fw-semibold">End Date</label>
         <input type="date" name="end_date" class="form-control form-control-sm" value="{{ end_date }}">
       </div>
 
       <!-- Broker -->
-      <div class="col-md-2 col-sm-6">
-        <label class="form-label">Broker</label>
+      <div class="flex-fill">
+        <label class="form-label mb-1 small fw-semibold">Broker</label>
         <select name="broker" class="form-select form-select-sm">
           <option value="all">All</option>
           {% for b in brokers %}
@@ -38,8 +38,8 @@
       </div>
 
       <!-- Firm (new) -->
-      <div class="col-md-2 col-sm-6">
-        <label class="form-label">Firm</label>
+      <div class="flex-fill">
+        <label class="form-label mb-1 small fw-semibold">Firm</label>
         <select name="firm" class="form-select form-select-sm">
           <option value="all">All</option>
           {% for f in firms %}
@@ -51,8 +51,8 @@
       </div>
 
       <!-- Report Type -->
-      <div class="col-md-3 col-sm-6">
-        <label class="form-label">Report Type</label>
+      <div class="flex-fill">
+        <label class="form-label mb-1 small fw-semibold">Report Type</label>
         <select name="report_type" class="form-select form-select-sm" onchange="this.form.submit()">
           <option value="date" {% if report_type == "date" %}selected{% endif %}>Date Wise</option>
           <option value="broker" {% if report_type == "broker" %}selected{% endif %}>Date + Broker Wise</option>
@@ -60,8 +60,8 @@
         </select>
       </div>
 
-      <div class="col-md-1 col-sm-6">
-        <button type="submit" class="btn btn-primary btn-sm w-100 mt-2">
+      <div style="min-width: 90px;">
+        <button type="submit" class="btn btn-primary btn-sm w-100">
           <i class="fas fa-search"></i> Filter
         </button>
       </div>
