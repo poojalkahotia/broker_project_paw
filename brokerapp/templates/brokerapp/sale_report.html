@@ -118,7 +118,7 @@
 
               <!-- Details with TBWt -->
               <tr>
-                <td colspan="12" class="p-0 bg-white">
+                <td colspan="11" class="p-0 bg-white">
                   <div class="ps-3 pe-2 py-2 bg-light bg-opacity-25">
                     <table class="table table-bordered table-sm mb-0 shadow-sm bg-white" style="font-size: 8.5pt;">
                       <thead class="table-secondary text-secondary">
@@ -165,7 +165,7 @@
             <!-- Group Totals -->
             <tfoot class="table-secondary fw-bold">
               <tr>
-                <td colspan="5" class="text-end pe-2">Group Totals:</td>
+                <td colspan="4" class="text-end pe-2">Group Totals:</td>
                 <td class="text-end pe-2">{{ group.totals.total_totalamt|floatformat:2 }}</td>
                 <td class="text-end pe-2">{{ group.totals.total_batavamt|floatformat:2 }}</td>
                 <td class="text-end pe-2">{{ group.totals.total_dramt|floatformat:2 }}</td>
@@ -176,13 +176,13 @@
               </tr>
               {% if group.totals.total_tbwt %}
               <tr>
-                <td colspan="5" class="text-end pe-2">Group TBWt:</td>
+                <td colspan="4" class="text-end pe-2">Group TBWt:</td>
                 <td colspan="7" class="text-start ps-2">{{ group.totals.total_tbwt|floatformat:2 }}</td>
               </tr>
               {% endif %}
               {% if group.totals.total_frkwt %}
               <tr>
-                <td colspan="5" class="text-end pe-2">Group FrkWt:</td>
+                <td colspan="4" class="text-end pe-2">Group FrkWt:</td>
                 <td colspan="7" class="text-start ps-2">{{ group.totals.total_frkwt|floatformat:2 }}</td>
               </tr>
               {% endif %}
