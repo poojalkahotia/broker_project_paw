@@ -77,7 +77,7 @@
       <div class="mt-4">
         {% if purchases %}
         <div class="table-responsive">
-          <table class="table table-sm table-hover align-middle">
+          <table class="table table-sm table-hover align-middle purchase-table">
             <thead class="table-light">
               <tr>
                 <th>Awak/Jawak No</th>
@@ -118,5 +118,62 @@
     </div>
   </div>
 </div>
+
+<style>
+.purchase-table {
+    width: 100%;
+    table-layout: fixed;
+    margin-bottom: 0;
+}
+
+.purchase-table th,
+.purchase-table td {
+    padding: 6px 4px !important;
+    vertical-align: middle;
+    font-size: 13px;
+    overflow-wrap: break-word;
+}
+
+/* Column widths matching Sale Search layout */
+.purchase-table th:nth-child(1),
+.purchase-table td:nth-child(1) {
+    width: 11%;
+}
+
+.purchase-table th:nth-child(2),
+.purchase-table td:nth-child(2) {
+    width: 5%;
+}
+
+.purchase-table th:nth-child(3),
+.purchase-table td:nth-child(3) {
+    width: 7%;
+}
+
+.purchase-table th:nth-child(4),
+.purchase-table td:nth-child(4) {
+    width: 22%;
+}
+
+.purchase-table th:nth-child(5),
+.purchase-table td:nth-child(5) {
+    width: 17%;
+}
+
+.purchase-table th:nth-child(6),
+.purchase-table td:nth-child(6) {
+    width: 14%;
+}
+
+.purchase-table th:nth-child(7),
+.purchase-table td:nth-child(7) {
+    width: 12%;
+}
+
+.purchase-table th:nth-child(8),
+.purchase-table td:nth-child(8) {
+    width: 12%;
+}
+</style>
 
 {% endblock %}
