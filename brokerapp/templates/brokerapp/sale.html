@@ -526,9 +526,9 @@
                                     <div class="summary-field-left">
                                         <select name="other_sign" id="other_sign"
                                             class="form-select form-select-sm w-100">
-                                            <option value="-" {% if sale and sale.other_sign=='-' %}selected{% elif not
+                                            <option value="-" {% if sale and sale.other_sign == '-' %}selected{% elif not
                                                 sale %}selected{% endif %}>-</option>
-                                            <option value="+" {% if sale and sale.other_sign=='+' %}selected{% endif %}>
+                                            <option value="+" {% if sale and sale.other_sign == '+' %}selected{% endif %}>
                                                 +</option>
                                         </select>
                                     </div>
@@ -556,9 +556,9 @@
                                     <div class="summary-field-left">
                                         <select name="advance_sign" id="advance_sign"
                                             class="form-select form-select-sm w-100">
-                                            <option value="-" {% if sale and sale.advance_sign=='-' %}selected{% elif
+                                            <option value="-" {% if sale and sale.advance_sign == '-' %}selected{% elif
                                                 not sale %}selected{% endif %}>-</option>
-                                            <option value="+" {% if sale and sale.advance_sign=='+' %}selected{% endif
+                                            <option value="+" {% if sale and sale.advance_sign == '+' %}selected{% endif
                                                 %}>+</option>
                                         </select>
                                     </div>
