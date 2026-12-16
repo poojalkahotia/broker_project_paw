@@ -68,6 +68,7 @@ class SaleMaster(models.Model):
     created_by = models.ForeignKey(User, on_delete=models.SET_NULL, null=True, blank=True)
     invdate = models.DateField()
     awakno = models.CharField(max_length=50, blank=True, null=True)
+    awak_book = models.ForeignKey("AwakBook", on_delete=models.SET_NULL, null=True, blank=True)
 
     party = models.ForeignKey("HeadParty", on_delete=models.CASCADE)
     broker = models.ForeignKey("Broker", on_delete=models.CASCADE)
@@ -168,6 +169,7 @@ class PurchaseMaster(models.Model):
     created_by = models.ForeignKey(User, on_delete=models.SET_NULL, null=True, blank=True)
     invdate = models.DateField()
     awakno = models.CharField(max_length=50, blank=True, null=True)
+    awak_book = models.ForeignKey("AwakBook", on_delete=models.SET_NULL, null=True, blank=True)
 
     party = models.ForeignKey("HeadParty", on_delete=models.CASCADE)
     broker = models.ForeignKey("Broker", on_delete=models.CASCADE)

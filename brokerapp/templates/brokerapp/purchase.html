@@ -39,8 +39,14 @@
             <div class="col-md-3">
                 <div class="d-flex align-items-center">
                     <label class="form-label me-2 mb-0 nowrap-label" style="width: 80px;">Awak No <span class="text-danger">*</span>:</label>
+                    <select name="awak_book" id="awak_book" class="form-select form-select-sm me-1" style="width: 90px; flex: 0 0 90px;" title="Select Awak Book">
+                        <option value="">Book</option>
+                        {% for b in awak_books %}
+                        <option value="{{ b.pk }}" data-firm="{{ b.firm.firmname }}" {% if purchase and purchase.awak_book_id == b.pk %}selected{% endif %}>Bk {{ b.book_no }}</option>
+                        {% endfor %}
+                    </select>
                     <input type="text" name="awakno" id="awakno" class="form-control form-control-sm flex-grow-1 {% if error_field == 'awakno' %}is-invalid border-danger border-2{% endif %}" required
-                        placeholder="Enter Awak No" value="{{ purchase.awakno|default:'' }}">
+                        placeholder="Awak No" value="{{ purchase.awakno|default:'' }}">
                 </div>
             </div>
 
@@ -1477,6 +1483,30 @@
         updateEmailCheckbox();
         partySelect.addEventListener("change", updateEmailCheckbox);
     }
+
+    // Filter Awak Book options by selected Firm
+    (function() {
+        const firmSel = document.getElementById("firm");
+        const bookSel = document.getElementById("awak_book");
+        if (!firmSel || !bookSel) return;
+        function filterBooksByFirm() {
+            const firmName = (firmSel.options[firmSel.selectedIndex] ? firmSel.options[firmSel.selectedIndex].text : "").trim();
+            let visibleCount = 0;
+            let lastVisibleVal = "";
+            Array.from(bookSel.options).forEach(opt => {
+                if (!opt.value) { opt.hidden = false; return; }
+                const match = !firmName || opt.getAttribute("data-firm") === firmName;
+                opt.hidden = !match;
+                if (match) { visibleCount++; lastVisibleVal = opt.value; }
+            });
+            const selOpt = bookSel.options[bookSel.selectedIndex];
+            if (selOpt && selOpt.hidden) bookSel.value = "";
+            if (!bookSel.value && visibleCount === 1) bookSel.value = lastVisibleVal;
+        }
+        filterBooksByFirm();
+        if (window.jQuery) $(firmSel).on("change", filterBooksByFirm);
+        else firmSel.addEventListener("change", filterBooksByFirm);
+    })();
 </script>
 
 {% endblock %}

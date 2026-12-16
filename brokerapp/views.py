@@ -213,6 +213,7 @@ def sale_form(request, invno=None):
         "parties": HeadParty.objects.filter(org=request.current_org).order_by('partyname'),
         "brokers": Broker.objects.filter(org=request.current_org).order_by('brokername'),
         "firms": firms_qs,
+        "awak_books": AwakBook.objects.filter(org=request.current_org).select_related('firm').order_by('firm__firmname', 'book_no'),
     }
     return render(request, "brokerapp/sale.html", context)
 
@@ -303,19 +304,21 @@ def render_sale_form_with_preserved_data(request, post_data, error_msg, invno=No
         "parties": HeadParty.objects.filter(org=request.current_org).order_by('partyname'),
         "brokers": Broker.objects.filter(org=request.current_org).order_by('brokername'),
         "firms": firms_qs,
+        "awak_books": AwakBook.objects.filter(org=request.current_org).select_related('firm').order_by('firm__firmname', 'book_no'),
         "error_field": error_field,
     }
     return render(request, "brokerapp/sale.html", context)
 
 # ===================== AWAK VALIDATION HELPER =====================
-def validate_awak_no(awakno, firm, org, exclude_sale_invno=None, exclude_purchase_invno=None, exclude_multi_delivery_sauda_id=None, entry_type=None):
+def validate_awak_no(awakno, firm, org, exclude_sale_invno=None, exclude_purchase_invno=None, exclude_multi_delivery_sauda_id=None, entry_type=None, awak_book=None):
     """
     Validates:
     1. Duplicate prevention:
-       - If entry_type == 'SALE': checks SaleMaster and MultiDeliveryItem (sauda_type='SALE') for this Firm.
-       - If entry_type == 'PURCHASE': checks PurchaseMaster and MultiDeliveryItem (sauda_type='PURCHASE') for this Firm.
-       - If entry_type is None: checks all (legacy fallback).
-    2. Range validation: If AwakBook ranges are registered for this Firm, Awak No. must fall inside one of them.
+       - Scoped by entry_type ('SALE' vs 'PURCHASE') and, when awak_book is selected,
+         scoped to (org, firm, awak_book, awakno) so different books can reuse numbers.
+    2. Range validation:
+       - If awak_book is selected, validates against awak_book's range.
+       - Otherwise if AwakBook ranges are registered for this Firm, validates against any of them.
     Returns (is_valid, error_message).
     """
     if not awakno or not firm:
@@ -325,23 +328,29 @@ def validate_awak_no(awakno, firm, org, exclude_sale_invno=None, exclude_purchas
     if not awak_str:
         return True, ""
 
+    book_label = f" in Book '{awak_book.book_no}'" if awak_book else ""
+
     # 1. Duplicate check in SaleMaster (for SALE or unspecified)
     if entry_type in (None, 'SALE'):
         sale_qs = SaleMaster.objects.filter(org=org, firm=firm, awakno=awak_str)
+        if awak_book is not None:
+            sale_qs = sale_qs.filter(awak_book=awak_book)
         if exclude_sale_invno:
             sale_qs = sale_qs.exclude(invno=exclude_sale_invno)
         if sale_qs.exists():
             existing = sale_qs.first()
-            return False, f"Awak No. '{awak_str}' is already used for firm '{firm}' in Sale Invoice #{existing.invno}."
+            return False, f"Awak No. '{awak_str}' is already used for firm '{firm}'{book_label} in Sale Invoice #{existing.invno}."
 
     # 1. Duplicate check in PurchaseMaster (for PURCHASE or unspecified)
     if entry_type in (None, 'PURCHASE'):
         purch_qs = PurchaseMaster.objects.filter(org=org, firm=firm, awakno=awak_str)
+        if awak_book is not None:
+            purch_qs = purch_qs.filter(awak_book=awak_book)
         if exclude_purchase_invno:
             purch_qs = purch_qs.exclude(invno=exclude_purchase_invno)
         if purch_qs.exists():
             existing = purch_qs.first()
-            return False, f"Awak No. '{awak_str}' is already used for firm '{firm}' in Purchase Invoice #{existing.invno}."
+            return False, f"Awak No. '{awak_str}' is already used for firm '{firm}'{book_label} in Purchase Invoice #{existing.invno}."
 
     # 1. Duplicate check in MultiDeliveryItem (scoped by entry_type if provided)
     md_qs = MultiDeliveryItem.objects.filter(sauda__org=org, sauda__firm=firm, awakno=awak_str)
@@ -353,16 +362,23 @@ def validate_awak_no(awakno, firm, org, exclude_sale_invno=None, exclude_purchas
         existing_md = md_qs.first()
         return False, f"Awak No. '{awak_str}' is already used for firm '{firm}' in Multi-Delivery Sauda #{existing_md.sauda.sauda_no}."
 
-    # 2. Registered range validation if AwakBook exists for this firm
-    books = AwakBook.objects.filter(org=org, firm=firm)
-    if books.exists():
+    # 2. Registered range validation
+    if awak_book is not None:
         if not awak_str.isdigit():
-            return False, f"Awak No. must be numeric to match registered Awak Book ranges for firm '{firm}'."
+            return False, f"Awak No. must be numeric to match Book '{awak_book.book_no}' ({awak_book.awak_from}-{awak_book.awak_to})."
         num_val = int(awak_str)
-        in_range = any(b.awak_from <= num_val <= b.awak_to for b in books)
-        if not in_range:
-            ranges_str = ", ".join([f"Book {b.book_no} ({b.awak_from}-{b.awak_to})" for b in books])
-            return False, f"Awak No. {num_val} does not fall within any registered Awak Book range for firm '{firm}' ({ranges_str})."
+        if not (awak_book.awak_from <= num_val <= awak_book.awak_to):
+            return False, f"Awak No. {num_val} does not fall within Book '{awak_book.book_no}' ({awak_book.awak_from}-{awak_book.awak_to})."
+    else:
+        books = AwakBook.objects.filter(org=org, firm=firm)
+        if books.exists():
+            if not awak_str.isdigit():
+                return False, f"Awak No. must be numeric to match registered Awak Book ranges for firm '{firm}'."
+            num_val = int(awak_str)
+            in_range = any(b.awak_from <= num_val <= b.awak_to for b in books)
+            if not in_range:
+                ranges_str = ", ".join([f"Book {b.book_no} ({b.awak_from}-{b.awak_to})" for b in books])
+                return False, f"Awak No. {num_val} does not fall within any registered Awak Book range for firm '{firm}' ({ranges_str})."
 
     return True, ""
 
@@ -453,7 +469,9 @@ def save_sale(request):
                 firm = get_object_or_404(Firm, pk=firm_pk)
 
         # Awak validation
-        valid_awak, awak_err = validate_awak_no(awakno, firm, request.current_org, entry_type='SALE')
+        awak_book_pk = request.POST.get("awak_book")
+        awak_book = AwakBook.objects.filter(pk=awak_book_pk, org=request.current_org).first() if awak_book_pk else None
+        valid_awak, awak_err = validate_awak_no(awakno, firm, request.current_org, entry_type='SALE', awak_book=awak_book)
         if not valid_awak:
             return render_sale_form_with_preserved_data(request, request.POST, awak_err, error_field='awakno')
 
@@ -465,6 +483,7 @@ def save_sale(request):
             created_by=request.user,
             invdate=invdate,
             awakno=awakno,
+            awak_book=awak_book,
             party=party,
             broker=broker,
             firm=firm,
@@ -772,7 +791,9 @@ def update_sale(request, invno):
                 firm = get_object_or_404(Firm, pk=firm_pk)
 
         # Awak validation
-        valid_awak, awak_err = validate_awak_no(awakno, firm, request.current_org, exclude_sale_invno=sale.invno, entry_type='SALE')
+        awak_book_pk = request.POST.get("awak_book")
+        awak_book = AwakBook.objects.filter(pk=awak_book_pk, org=request.current_org).first() if awak_book_pk else None
+        valid_awak, awak_err = validate_awak_no(awakno, firm, request.current_org, exclude_sale_invno=sale.invno, entry_type='SALE', awak_book=awak_book)
         if not valid_awak:
             return render_sale_form_with_preserved_data(request, request.POST, awak_err, invno=sale.invno, error_field='awakno')
 
@@ -781,6 +802,7 @@ def update_sale(request, invno):
         sale.serial_no = serial_no
         sale.invdate = invdate
         sale.awakno = awakno
+        sale.awak_book = awak_book
         sale.party = party
         sale.broker = broker
         sale.vehicleno = vehicleno
@@ -2331,6 +2353,7 @@ def purchase_form(request, invno=None):
         "parties": HeadParty.objects.filter(org=request.current_org).order_by('partyname'),
         "brokers": Broker.objects.filter(org=request.current_org).order_by('brokername'),
         "firms": firms_qs,
+        "awak_books": AwakBook.objects.filter(org=request.current_org).select_related('firm').order_by('firm__firmname', 'book_no'),
     }
     return render(request, "brokerapp/purchase.html", context)
 
@@ -2422,6 +2445,7 @@ def render_purchase_form_with_preserved_data(request, post_data, error_msg, invn
         "parties": HeadParty.objects.filter(org=request.current_org).order_by('partyname'),
         "brokers": Broker.objects.filter(org=request.current_org).order_by('brokername'),
         "firms": firms_qs,
+        "awak_books": AwakBook.objects.filter(org=request.current_org).select_related('firm').order_by('firm__firmname', 'book_no'),
         "error_field": error_field,
     }
     return render(request, "brokerapp/purchase.html", context)
@@ -2518,7 +2542,9 @@ def save_purchase(request):
                 firm = get_object_or_404(Firm, pk=firm_pk)
 
         # Awak validation
-        valid_awak, awak_err = validate_awak_no(awakno, firm, request.current_org, entry_type='PURCHASE')
+        awak_book_pk = request.POST.get("awak_book")
+        awak_book = AwakBook.objects.filter(pk=awak_book_pk, org=request.current_org).first() if awak_book_pk else None
+        valid_awak, awak_err = validate_awak_no(awakno, firm, request.current_org, entry_type='PURCHASE', awak_book=awak_book)
         if not valid_awak:
             return render_purchase_form_with_preserved_data(request, request.POST, awak_err, error_field='awakno')
 
@@ -2530,6 +2556,7 @@ def save_purchase(request):
             serial_no=serial_no,
             invdate=invdate,
             awakno=awakno,
+            awak_book=awak_book,
             party=party,
             broker=broker,
             firm=firm,
@@ -2847,7 +2874,9 @@ def update_purchase(request, invno):
                 firm = get_object_or_404(Firm, pk=firm_pk)
 
         # Awak validation
-        valid_awak, awak_err = validate_awak_no(awakno, firm, request.current_org, exclude_purchase_invno=purchase.invno, entry_type='PURCHASE')
+        awak_book_pk = request.POST.get("awak_book")
+        awak_book = AwakBook.objects.filter(pk=awak_book_pk, org=request.current_org).first() if awak_book_pk else None
+        valid_awak, awak_err = validate_awak_no(awakno, firm, request.current_org, exclude_purchase_invno=purchase.invno, entry_type='PURCHASE', awak_book=awak_book)
         if not valid_awak:
             return render_purchase_form_with_preserved_data(request, request.POST, awak_err, invno=purchase.invno, error_field='awakno')
 
@@ -2856,6 +2885,7 @@ def update_purchase(request, invno):
         purchase.serial_no = serial_no
         purchase.invdate = invdate
         purchase.awakno = awakno
+        purchase.awak_book = awak_book
         purchase.party = party
         purchase.broker = broker
         purchase.vehicleno = vehicleno
