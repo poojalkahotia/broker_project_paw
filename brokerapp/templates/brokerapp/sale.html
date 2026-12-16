@@ -556,10 +556,8 @@
                                     <div class="summary-field-left">
                                         <select name="advance_sign" id="advance_sign"
                                             class="form-select form-select-sm w-100">
-                                            <option value="-" {% if sale and sale.advance_sign == '-' %}selected{% elif
-                                                not sale %}selected{% endif %}>-</option>
-                                            <option value="+" {% if sale and sale.advance_sign == '+' %}selected{% endif
-                                                %}>+</option>
+                                            <option value="-" {% if sale and sale.advance_sign == '-' %}selected{% elif not sale %}selected{% endif %}>-</option>
+                                            <option value="+" {% if sale and sale.advance_sign == '+' %}selected{% endif %}>+</option>
                                         </select>
                                     </div>
                                     <input type="number" step="any" id="advance" name="advance"
