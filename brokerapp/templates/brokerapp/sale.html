@@ -124,7 +124,7 @@
                     <select name="firm" id="firm" class="form-control form-control-sm flex-grow-1">
                         <option value="">Select Firm</option>
                         {% for f in firms %}
-                        <option value="{{ f.pk }}" {% if sale and sale.firm and sale.firm.pk==f.pk %}selected{% elif not
+                        <option value="{{ f.pk }}" {% if sale and sale.firm and sale.firm.pk == f.pk %}selected{% elif not
                             sale and "SHYAM AGRO" in f.firmname|upper %}selected{% endif %}>
                             {{ f.firmname }}
                         </option>
