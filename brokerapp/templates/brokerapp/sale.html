@@ -811,10 +811,6 @@
             const boTare = bo * boWt * 0.01;
             totalBora = bnTare + boTare;
 
-            const bn = getFloat('bn_display') || getFloat('bn');
-            const bo = getFloat('bo_display') || getFloat('bo') || bora;
-            const bnAmt = bn * bnRate;
-            const boAmt = bo * boRate;
             const bnTareEl = document.getElementById('bn_tare_display');
             const boTareEl = document.getElementById('bo_tare_display');
             if (bnTareEl) bnTareEl.textContent = `(${bnTare.toFixed(2)})`;
