@@ -311,71 +311,50 @@
 
                     <!-- Purchase Mode Details -->
                     <div id="row3_purchase_fields" style="display:none;">
-                        <!-- Bora Unit Weight input row -->
-                        <div class="row g-2 align-items-center mb-2 pb-1 border-bottom">
+                        <!-- New Bora row -->
+                        <div class="row g-1 align-items-center mb-1">
                             <div class="col-12">
                                 <div class="input-group input-group-sm">
-                                    <span class="input-group-text fw-semibold bg-light text-primary"
-                                        style="width:110px;">Bora Wt / Unit</span>
-                                    <input type="number" id="bora_wt_per_unit" step="0.01"
-                                        class="form-control text-end fw-bold" placeholder="e.g. 0.58"
-                                        oninput="calcBoraBreakdown()">
-                                    <span class="input-group-text bg-light text-muted">Qtl/Bora</span>
+                                    <span class="input-group-text" style="width:46px;">New</span>
+                                    <input type="number" id="bn_display" class="form-control text-end" step="any"
+                                        placeholder="0" oninput="onPurchaseBoraSplitInput('bn')">
+                                    <span class="input-group-text">Wt/Q</span>
+                                    <input type="number" id="bn_wt_purchase" class="form-control text-end"
+                                        step="0.01" placeholder="0.58" oninput="calcBoraBreakdown()">
+                                    <span class="input-group-text bg-light text-danger fw-semibold"
+                                        id="bn_tare_display" style="min-width:56px;">(0.00)</span>
+                                    <span class="input-group-text">Rate</span>
+                                    <input type="number" id="bn_rate" class="form-control text-end" step="any"
+                                        value="0" oninput="calcBoraBreakdown()" placeholder="0.00">
+                                    <span class="input-group-text">Amt</span>
+                                    <input type="number" id="bn_amt" class="form-control text-end" readonly
+                                        value="0.00">
                                 </div>
                             </div>
                         </div>
-                        <!-- New Bora row -->
-                        <div class="row g-2 align-items-center mb-1">
-                            <div class="row g-1 align-items-center mb-1">
-                                <div class="col-12">
-                                    <div class="input-group input-group-sm">
-                                        <span class="input-group-text" style="width:55px;">New</span>
-                                        <input type="number" id="bn_display" class="form-control text-end"
-                                            placeholder="Qty" readonly>
-                                        <span class="input-group-text" style="width:46px;">New</span>
-                                        <input type="number" id="bn_display" class="form-control text-end" step="any"
-                                            placeholder="0" oninput="onPurchaseBoraSplitInput('bn')">
-                                        <span class="input-group-text">Wt/Q</span>
-                                        <input type="number" id="bn_wt_purchase" class="form-control text-end"
-                                            step="0.01" placeholder="0.58" oninput="calcBoraBreakdown()">
-                                        <span class="input-group-text bg-light text-danger fw-semibold"
-                                            id="bn_tare_display" style="min-width:56px;">(0.00)</span>
-                                        <span class="input-group-text">Rate</span>
-                                        <input type="number" id="bn_rate" class="form-control text-end" step="any"
-                                            value="0" oninput="calcBoraBreakdown()" placeholder="0.00">
-                                        <span class="input-group-text">Amt</span>
-                                        <input type="number" id="bn_amt" class="form-control text-end" readonly
-                                            value="0.00">
-                                    </div>
+                        <!-- Old Bora row -->
+                        <div class="row g-1 align-items-center mb-1">
+                            <div class="col-12">
+                                <div class="input-group input-group-sm">
+                                    <span class="input-group-text" style="width:46px;">Old</span>
+                                    <input type="number" id="bo_display" class="form-control text-end"
+                                        step="any" placeholder="0" oninput="onPurchaseBoraSplitInput('bo')">
+                                    <span class="input-group-text">Wt/Q</span>
+                                    <input type="number" id="bo_wt_purchase" class="form-control text-end"
+                                        step="0.01" placeholder="0.60" oninput="calcBoraBreakdown()">
+                                    <span class="input-group-text bg-light text-danger fw-semibold"
+                                        id="bo_tare_display" style="min-width:56px;">(0.00)</span>
+                                    <span class="input-group-text">Rate</span>
+                                    <input type="number" id="bo_rate" class="form-control text-end" step="any"
+                                        value="0" oninput="calcBoraBreakdown()" placeholder="0.00">
+                                    <span class="input-group-text">Amt</span>
+                                    <input type="number" id="bo_amt" class="form-control text-end" readonly
+                                        value="0.00">
                                 </div>
                             </div>
-                            <!-- Old Bora row -->
-                            <div class="row g-2 align-items-center mb-1">
-                                <div class="row g-1 align-items-center mb-1">
-                                    <div class="col-12">
-                                        <div class="input-group input-group-sm">
-                                            <span class="input-group-text" style="width:55px;">Old</span>
-                                            <input type="number" id="bo_display" class="form-control text-end"
-                                                placeholder="Qty" readonly>
-                                            <span class="input-group-text" style="width:46px;">Old</span>
-                                            <input type="number" id="bo_display" class="form-control text-end"
-                                                step="any" placeholder="0" oninput="onPurchaseBoraSplitInput('bo')">
-                                            <span class="input-group-text">Wt/Q</span>
-                                            <input type="number" id="bo_wt_purchase" class="form-control text-end"
-                                                step="0.01" placeholder="0.60" oninput="calcBoraBreakdown()">
-                                            <span class="input-group-text bg-light text-danger fw-semibold"
-                                                id="bo_tare_display" style="min-width:56px;">(0.00)</span>
-                                            <span class="input-group-text">Rate</span>
-                                            <input type="number" id="bo_rate" class="form-control text-end" step="any"
-                                                value="0" oninput="calcBoraBreakdown()" placeholder="0.00">
-                                            <span class="input-group-text">Amt</span>
-                                            <input type="number" id="bo_amt" class="form-control text-end" readonly
-                                                value="0.00">
-                                        </div>
-                                    </div>
-                                </div>
-                                <!-- Totals for Purchase Bora -->
-                                <div class="row g-2 align-items-center mt-1">
+                        </div>
+                        <!-- Totals for Purchase Bora -->
+                        <div class="row g-2 align-items-center mt-1">
                                     <div class="col-6">
                                         <div class="d-flex align-items-center">
                                             <span class="small fw-bold text-muted me-1 text-nowrap">Total Wt:</span>
